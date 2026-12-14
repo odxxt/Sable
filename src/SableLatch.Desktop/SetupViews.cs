@@ -33,7 +33,7 @@ public partial class MainWindow
     {
         PasswordBox? password = null; PasswordBox? confirm = null; CheckBox? startup = null;
         var stack = SetupPage(0, "Your vault. Your key.", "One strong password protects everything you keep.", () => { draft.Password = password!.Password; draft.Startup = startup!.IsChecked == true; if (draft.ImportFile is null) ShowWelcome(); else ShowImportFile(true, draft.ImportFile); });
-        password = Password(stack, "At least 12 characters"); password.Password = draft.Password; password.ToolTip = "Use a memorable passphrase of at least 12 characters. You'll need it when the app starts.";
+        password = Password(stack, "At least 12 characters"); password.Password = draft.Password; password.ToolTip = "Choose eight independently random words for a strong, memorable vault passphrase.";
         confirm = Password(stack, "Confirm password"); confirm.Password = draft.Password;
         startup = Check(stack, "Start quietly with Windows", draft.Startup); startup.ToolTip = "Sable waits in the tray. You can turn this off in Settings.";
         PageAction(Button("Next  →", () =>

@@ -12,18 +12,28 @@ public partial class MainWindow
     private void ShowExport()
     {
         var stack = Form("Encrypted export", "", "settings", parent: ShowTransfers);
+        var current = Password(stack, "Current vault password");
         var password = Password(stack, "Export password · at least 12 characters");
+        password.ToolTip = "A copied export can be guessed offline. Use an independent generated password or eight randomly selected words.";
         var confirm = Password(stack, "Confirm export password");
         stack.Children.Add(Text("Includes entries, encrypted Trash, folders and attachments. Keep the export password safe.", 11, true));
         PageAction(AsyncButton("Save export…", async () =>
         {
             var chosen = password.Password;
+            var cancel = sessionCancellation.Token;
+            var fullPassword = current.Password;
+            if (fullPassword.Length == 0) { RejectInput(current, "Enter your full vault password to export all entries."); return; }
             try { Crypto.RequirePassword(chosen); } catch (ArgumentException ex) { RejectInput(password, ex.Message); return; }
             if (chosen != confirm.Password) { RejectInput(confirm, "Passwords do not match."); return; }
             var picker = new Microsoft.Win32.SaveFileDialog { Filter = "Sable encrypted export|*.sableexport", DefaultExt = ".sableexport", FileName = "Sable-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") };
             modalDepth++; bool? accepted; try { accepted = picker.ShowDialog(this); } finally { modalDepth--; }
-            if (accepted != true) return;
-            await RunVault(() => Task.Run(() => Transfers.Save(picker.FileName, Transfers.Create(vault, chosen))), () => { Audit(AuditEvent.ExportSaved); ShowTransfers(); });
+            if (accepted != true || cancel.IsCancellationRequested) return;
+            await RunVault(() => Task.Run(() =>
+            {
+                var archive = Transfers.Create(vault, chosen, fullPassword, cancel);
+                cancel.ThrowIfCancellationRequested();
+                Transfers.Save(picker.FileName, archive);
+            }), () => { Audit(AuditEvent.ExportSaved); ShowTransfers(); });
         }));
     }
     private void ShowImportFile(bool firstRun, string? selected = null)

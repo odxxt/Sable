@@ -12,6 +12,8 @@ Sable-data/
 *.sableblob
 *.sableconsent
 *.sablelog
+Sable-recovery-key*.txt
+Sable-audit*.html
 .session.lock
 window.json
 host.json

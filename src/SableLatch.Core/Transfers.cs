@@ -5,7 +5,7 @@ namespace SableLatch.Core;
 // Deliberately separate from recovery backups: exports need only their export password.
 public sealed class TransferArchive
 {
-    public string Format { get; set; } = "SableLatchExport/1";
+    public string Format { get; set; } = Transfers.LegacyFormat;
     public byte[] Salt { get; set; } = [];
     public SealedBox Data { get; set; } = null!;
 }
@@ -32,40 +32,60 @@ public sealed class TransferContents : IDisposable
 public static class Transfers
 {
     public const int MaximumBytes = 256 * 1024 * 1024;
-    private const string Context = "SableLatchExport/1/argon2id-m65536-t3-p1/aes256gcm";
-    public static byte[] Create(VaultStore vault, string password)
+    internal const string LegacyFormat = "SableLatchExport/1";
+    private const string LegacyContext = LegacyFormat + "/argon2id-m65536-t3-p1/aes256gcm";
+    private const string CurrentFormat = "SableLatchExport/2";
+    private const string CurrentContext = CurrentFormat + "/argon2id-m131072-t3-p1/aes256gcm";
+    public static byte[] Create(VaultStore vault, string password, string vaultPassword, CancellationToken cancellation = default)
     {
         Crypto.RequirePassword(password);
-        if (!vault.IsUnlocked) throw new InvalidOperationException("Unlock the vault first.");
-        using var contents = new TransferContents { Items = Codec.Clone(vault.Document!.Items), Folders = Codec.Clone(vault.Document.Folders) };
+        cancellation.ThrowIfCancellationRequested();
+        vault.VerifyPassword(vaultPassword);
+        cancellation.ThrowIfCancellationRequested();
+        using var contents = new TransferContents { Folders = Codec.Clone(vault.Document!.Folders) };
+        foreach (var item in vault.Document.Items)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            contents.Items.Add(item.PlainCopy());
+        }
         long size = 0;
         foreach (var id in contents.Items.SelectMany(i => i.Attachments).Distinct())
         {
+            cancellation.ThrowIfCancellationRequested();
             var bytes = vault.ReadAttachment(id); contents.Attachments.Add(id, bytes); size += bytes.Length;
             if (size > MaximumBytes / 2) throw new InvalidDataException("This export exceeds the supported size.");
         }
         contents.Validate();
-        var salt = Crypto.Random(16); var key = Crypto.Derive(password, salt); var plain = Codec.Encode(contents);
+        var salt = Crypto.Random(16);
+        var key = Crypto.Derive(password, salt, PasswordKdf.Current);
+        byte[]? plain = null;
         try
         {
+            cancellation.ThrowIfCancellationRequested();
+            plain = Codec.Encode(contents);
             if (plain.Length > MaximumBytes / 4 * 3 - 4096) throw new InvalidDataException("This export exceeds 256 MB.");
-            var archive = Codec.Encode(new TransferArchive { Salt = salt, Data = Crypto.Seal(key, plain, Context) });
+            var archive = Codec.Encode(new TransferArchive { Format = CurrentFormat, Salt = salt, Data = Crypto.Seal(key, plain, CurrentContext) });
             if (archive.Length > MaximumBytes) throw new InvalidDataException("This export exceeds 256 MB.");
+            cancellation.ThrowIfCancellationRequested();
             return archive;
         }
-        finally { CryptographicOperations.ZeroMemory(key); CryptographicOperations.ZeroMemory(plain); }
+        finally { CryptographicOperations.ZeroMemory(key); if (plain is not null) CryptographicOperations.ZeroMemory(plain); }
     }
     public static TransferContents Open(byte[] archive, string password)
     {
         if (archive.Length > MaximumBytes) throw new InvalidDataException("Choose an export smaller than 256 MB.");
         var envelope = Codec.Decode<TransferArchive>(archive);
-        if (envelope.Format != "SableLatchExport/1" || envelope.Salt.Length != 16) throw new InvalidDataException("Unsupported export format.");
-        // Fixed KDF cost: the file cannot request attacker-chosen memory or iteration counts.
-        var key = Crypto.Derive(password, envelope.Salt); byte[]? plain = null;
+        var (profile, context) = envelope.Format switch
+        {
+            LegacyFormat => (PasswordKdf.Legacy, LegacyContext),
+            CurrentFormat => (PasswordKdf.Current, CurrentContext),
+            _ => throw new InvalidDataException("Unsupported export format.")
+        };
+        var key = Crypto.Derive(password, envelope.Salt, profile); byte[]? plain = null;
         TransferContents? contents = null;
         try
         {
-            plain = Crypto.Open(key, envelope.Data, Context); contents = Codec.Decode<TransferContents>(plain);
+            plain = Crypto.Open(key, envelope.Data, context); contents = Codec.Decode<TransferContents>(plain);
             contents.Validate(); return contents;
         }
         catch { contents?.Dispose(); throw; }

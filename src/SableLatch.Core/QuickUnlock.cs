@@ -30,7 +30,7 @@ public sealed class PinConfiguration
 // It is not a hardware-backed credential and does not protect a compromised process.
 public sealed class QuickUnlockSession : IDisposable
 {
-    private readonly byte[] processSecret = Crypto.Random();
+    private readonly SessionKey processSecret;
     private readonly byte[] salt;
     private readonly byte[] passwordSalt;
     private readonly SealedBox gate;
@@ -42,12 +42,14 @@ public sealed class QuickUnlockSession : IDisposable
     public bool Available { get { lock (sync) return !disposed; } }
     public int AttemptsRemaining { get { lock (sync) return disposed ? 0 : Math.Max(0, 5 - failures); } }
     private string Context => $"SableLatch/quick-unlock/{VaultId:D}/{ConfigurationId:D}";
-    internal QuickUnlockSession(Guid vaultId, PinConfiguration configuration, byte[] dataKey, byte[] passwordSalt)
+    internal QuickUnlockSession(Guid vaultId, PinConfiguration configuration, byte[] dataKey, byte[] passwordSalt, IDeviceProtector device)
     {
         configuration.Validate(); VaultId = vaultId; ConfigurationId = configuration.Id;
         salt = configuration.Salt.ToArray();
         this.passwordSalt = passwordSalt.ToArray();
-        var key = HMACSHA256.HashData(processSecret, configuration.Verifier);
+        using var secret = new KeyLease(Crypto.Random());
+        processSecret = new(vaultId, secret.Bytes, device);
+        var key = HMACSHA256.HashData(secret.Bytes, configuration.Verifier);
         try { gate = Crypto.Seal(key, dataKey, Context); }
         finally { CryptographicOperations.ZeroMemory(key); }
     }
@@ -64,7 +66,8 @@ public sealed class QuickUnlockSession : IDisposable
         {
             PinConfiguration.RequirePin(pin);
             derived = Crypto.Derive(pin, salt);
-            key = HMACSHA256.HashData(processSecret, derived);
+            using var secret = processSecret.Open();
+            key = HMACSHA256.HashData(secret.Bytes, derived);
             var dataKey = Crypto.Open(key, gate, Context); failures = 0; return dataKey;
         }
         catch
@@ -82,7 +85,7 @@ public sealed class QuickUnlockSession : IDisposable
     {
         lock (sync)
         {
-        disposed = true; CryptographicOperations.ZeroMemory(processSecret);
+        disposed = true; processSecret.Dispose();
         CryptographicOperations.ZeroMemory(gate.Ciphertext);
         }
     }

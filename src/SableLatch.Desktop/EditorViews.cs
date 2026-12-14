@@ -290,7 +290,7 @@ public partial class MainWindow
         if (items.Count == 0) stack.Children.Add(Text("Nothing here. Your saved entries are safe in the vault.", 12, true));
         foreach (var item in items)
         {
-            stack.Children.Add(Text(string.IsNullOrWhiteSpace(item.Label) ? item.IsSensitive ? "Secret" : item.Field("text").Split('\n')[0] : item.Label));
+            stack.Children.Add(Text(string.IsNullOrWhiteSpace(item.Label) ? item.IsSensitive ? "Secret" : "Entry" : item.Label));
             stack.Children.Add(Text("Deleted " + item.DeletedAt!.Value.ToLocalTime().ToString("g"), 10, true));
             var actions = new WrapPanel(); stack.Children.Add(actions);
             actions.Children.Add(Button("Restore", () => { if (Change(d => d.Items.Single(i => i.Id == item.Id).DeletedAt = null)) ShowTrash(); }));

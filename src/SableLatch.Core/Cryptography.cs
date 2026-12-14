@@ -5,6 +5,8 @@ using Konscious.Security.Cryptography;
 namespace SableLatch.Core;
 
 public sealed record SealedBox(byte[] Nonce, byte[] Ciphertext, byte[] Tag);
+internal enum PasswordKdf { Legacy, Current }
+
 public interface IDeviceProtector
 {
     byte[] Protect(byte[] bytes);
@@ -14,13 +16,22 @@ public interface IDeviceProtector
 public static class Crypto
 {
     public static byte[] Random(int count = 32) => RandomNumberGenerator.GetBytes(count);
-    public static byte[] Derive(string password, byte[] salt)
+    public static byte[] Derive(string password, byte[] salt) => Derive(password, salt, PasswordKdf.Legacy);
+
+    internal static byte[] Derive(string password, byte[] salt, PasswordKdf profile)
     {
-        if (salt.Length != 16) throw new InvalidDataException("Invalid salt.");
+        if (salt is not { Length: 16 }) throw new InvalidDataException("Invalid salt.");
+        // Allow only reviewed, format-defined costs. Never allocate from a file-supplied number.
+        var memoryKiB = profile switch
+        {
+            PasswordKdf.Legacy => 64 * 1024,
+            PasswordKdf.Current => 128 * 1024,
+            _ => throw new InvalidDataException("Unsupported password key derivation profile.")
+        };
         var input = Encoding.UTF8.GetBytes(password);
         try
         {
-            using var kdf = new Argon2id(input) { Salt = salt, MemorySize = 65536, Iterations = 3, DegreeOfParallelism = 1 };
+            using var kdf = new Argon2id(input) { Salt = salt, MemorySize = memoryKiB, Iterations = 3, DegreeOfParallelism = 1 };
             return kdf.GetBytes(32);
         }
         finally { CryptographicOperations.ZeroMemory(input); }

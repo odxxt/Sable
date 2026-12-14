@@ -42,7 +42,7 @@ When updating, quit Sable first and copy your full data folder beside the new ex
 | --- | --- |
 | [AES-256-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final) | Authenticated encryption for vaults, attachments and encrypted transfers |
 | [Argon2id](https://www.rfc-editor.org/rfc/rfc9106) | Password key derivation with a random salt |
-| [RSA-OAEP](https://www.rfc-editor.org/rfc/rfc8017) | Wraps encrypted backup keys |
+| [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) | Establishes a fresh AES key for each backup in newly configured development builds. Existing release archives use [RSA-OAEP](https://www.rfc-editor.org/rfc/rfc8017). |
 | [ECDSA P-256](https://csrc.nist.gov/pubs/fips/186-5/final) | Verifies official module and catalog signatures |
 | [HMAC-SHA256](https://www.rfc-editor.org/rfc/rfc2104) | Protects session PIN unlock alongside a process-only secret |
 | [SHA-256](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | Checksums and fingerprints |
@@ -50,15 +50,17 @@ When updating, quit Sable first and copy your full data folder beside the new ex
 
 Sable is an unaudited preview. Read the [security design and limits](SECURITY.md) for recovery, clipboard, screen capture and external actions.
 
+The development build keeps individual entry values encrypted while you browse and asks for your full vault password before exporting all entries. The [offline security review](docs/OFFLINE-SECURITY.md) explains which credentials protect each file, how to choose a passphrase, and how to upgrade an existing vault.
+
 ## Build and contribute
 
-With the .NET 10 SDK on Windows, clone the repository and run:
+With the latest stable .NET 10 SDK on Windows (10.0.404 or newer in the .NET 10 series), clone the repository and run:
 
 ~~~powershell
 .\build.ps1 -Portable
 ~~~
 
-The script builds the portable app and runs storage and module checks. See [verification](VERIFICATION.md), the [module author guide](modules/README.md), and the [architecture](ARCHITECTURE.md). For a bug report, include the app and Windows versions and reproduce it with fictional data. [Open an issue](https://github.com/odxxt/Sable/issues)
+The script builds the portable app and runs storage and module checks. Rebuild portable copies to pick up [.NET security patches](https://learn.microsoft.com/en-us/dotnet/core/deploying/runtime-patch-selection). See [verification](VERIFICATION.md), the [module author guide](modules/README.md), and the [architecture](ARCHITECTURE.md). For a bug report, include the app and Windows versions and reproduce it with fictional data. [Open an issue](https://github.com/odxxt/Sable/issues)
 
 Planned work includes a Windows installer, more module capabilities and entry types, and selectable languages.
 

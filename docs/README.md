@@ -11,6 +11,7 @@ These guides describe the **9.8.0 preview**. Download the portable app from the 
 | [Type clipboard](TYPE-CLIPBOARD.md) | Crosshair typing, per-entry timing, locked tray use and limitations |
 | [Modules](../modules/README.md) | Install a ZIP, add SSH/RDP, make a sample module and understand permissions |
 | [Security](../SECURITY.md) | Algorithms, credential handling, capture protection and limitations |
+| [Offline security review](OFFLINE-SECURITY.md) | Development build, GPU guessing, offline manager comparison, backup migration and what unlock exposes |
 | [Remote Desktop](RDP-DESIGN.md) | Native mstsc behavior and the temporary DPAPI file lifecycle |
 
 ## Building and maintaining

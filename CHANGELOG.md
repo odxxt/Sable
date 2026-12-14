@@ -1,5 +1,15 @@
 # Changelog
 
+## 9.8.1
+
+- Keep private entry fields in independently authenticated records. Password and PIN unlock open the browsing index. A full export now checks the current vault password before reading entries.
+- Use ML-KEM-1024 for new backup configurations. Existing RSA configurations keep producing compatible archives until you set a new backup password. Restore checks every private record before writing destination files.
+
+- Use a bounded 128 MiB Argon2id profile for new password gates, backup-password configurations, and encrypted exports. Existing vaults, backups and exports remain readable. A legacy vault upgrades on a password change or recovery.
+- Document protections for copied files, recovery-key handling, and tools for auditing the public source and dependencies.
+- Ignore recovery-key files and audit reports saved under their default names.
+- Require .NET SDK 10.0.404 or a later stable .NET 10 SDK for builds, so portable copies receive at least runtime 10.0.15.
+
 ## 9.8.0 preview
 
 - Download official modules from **Settings → Plugins & modules → GitHub catalog**. Release builds omit module ZIPs. Existing installations and local ZIP imports continue to work.

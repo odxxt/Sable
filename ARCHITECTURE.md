@@ -15,6 +15,8 @@ The public app name is Sable. Existing `SableLatch` namespaces, cryptographic pu
 
 ## Encrypted data and transactions
 
+The development build stores an encrypted browsing index and an independently authenticated record for each entry's private fields. A transaction copies the index and opens only the private records it actually reads or edits. Unchanged records can be written back as ciphertext. The entry ID and vault ID bind each record to its owner. Lock invalidates the session key used by every entry reference. Bulk export checks the full password first. See the [offline security review](docs/OFFLINE-SECURITY.md) for migration, key derivation and memory exposure by operation.
+
 `VaultItem` carries identity, provider ID/version, label, sensitivity, folder/order, timestamps, optional deletion timestamp, arbitrary JSON payload and attachment references. Additive encrypted properties hold Description, ClickBehavior, ScriptValues and Advanced action/color metadata. `VaultFolder.Layout` stores its own row/grid preference; the root uses the document preference.
 
 Binary attachments are separate authenticated encrypted blobs, referenced by UUID. There is no plaintext thumbnail cache. Unknown, disabled or schema-incompatible providers preserve their payload and attachment references; the UI marks them unavailable rather than reinterpreting them. Legacy Text becomes Secret after authenticated loading, preserving identity/content and persisting on the next write.
@@ -111,4 +113,4 @@ Module categorization is optional metadata (`auto`, `connection`, `extras`); han
 
 `AuditJournal` stores fixed codes and UTC times through device protection, with a 256-event/128-KB cap and no payloads/labels/paths. Initialization is deferred until an event or normal exit; a killed unopened process may leave no startup record. `AuditReport` explicitly exports escaped metadata as static readable HTML, not a live reporting service or forensic ledger.
 
-Storage remains one encrypted metadata snapshot plus blobs. Virtualized views bound UI realization, but metadata is decrypted as a whole and mutations rewrite it. Paged storage/chunked transfer, additional protocols and executable extensions require separate implementations and compatibility/security work. No zero-memory-use or unlimited-scale claim is made. See [Verification](VERIFICATION.md) for current checks and platform gaps.
+The browsing index loads as one snapshot. Saving rewrites the encrypted snapshot, reusing sealed private records for unchanged entries. Attachments remain separate blobs. Views are virtualized. Large imports and exports still require temporary memory proportional to their contents. See [Verification](VERIFICATION.md) for checks and platform coverage.

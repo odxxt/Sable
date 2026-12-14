@@ -2,36 +2,64 @@
 
 This document describes the implemented preview, not a certification or security guarantee.
 
+## Public source and copied files
+
+The design assumes anyone can read the code and know the on-disk format, algorithms, and cost settings. Confidentiality depends on credentials and randomly generated keys. Each new vault has its own 256-bit data key and independently generated recovery key. Random salts make the same password yield different wrapping keys, and fresh AES-GCM nonces make repeated encryption under one key safe within its usage limits. Salts, nonces, and work factors can be public. Randomizing work factors would create weaker files and unpredictable unlock costs. [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) · [Microsoft cryptography guidance](https://learn.microsoft.com/windows/win32/secbp)
+
+| Files someone obtains | What protects the data |
+| --- | --- |
+| Vault and attachment files alone | Normal unlock requires the registered Windows user environment and app password. The random recovery key is the intentional portable recovery path. |
+| Encrypted backup | Separate backup password and the recovery key for that backup. |
+| Encrypted export | Export passphrase alone. A copied export can be guessed offline, so use a long, unique passphrase. |
+| Saved recovery-key file | This file is readable by design. Keep it separate from vault copies and backups. |
+
+A compromised Windows account, an unlocked process, and a full-system/profile compromise have different exposure from file-only theft. Full-disk encryption helps protect an offline drive. Turning on BitLocker does not protect files already copied elsewhere. [Microsoft BitLocker overview](https://learn.microsoft.com/windows/security/operating-system-security/data-protection/bitlocker/)
+
+### Password profiles and upgrade
+
+| Profile | Argon2id parameters | Uses |
+| --- | --- | --- |
+| v1 | 64 MiB, 3 passes, 1 lane | Existing passwords and archives. The separate, attempt-limited session PIN also uses this cost. |
+| v2 | 128 MiB, 3 passes, 1 lane | New vault passwords, password changes and recovery, new backup-password configurations, and new exports. |
+
+Both profiles use a random 16-byte salt and a 32-byte result. The format selects a fixed, bounded profile and the password envelope authenticates that format. Work memory is allocated during derivation, with no additional background worker. The increase is Sable's desktop profile, distinct from the RFC's exact parameter sets. [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106.html#section-4) · [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+
+The new app reads both versions. Opening an older vault leaves its password gate intact. Use **Change password** to upgrade it explicitly, and set a new backup password in **Backups & restore** to upgrade future backups. Previous copies and archives retain their original protection. A v2 vault, backup, or export requires a build that supports v2.
+
+### Reviewing the public release
+
+- Use [GitHub CodeQL's C# checks](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/csharp-built-in-queries) for source and [NuGet Audit](https://learn.microsoft.com/en-us/nuget/concepts/auditing-packages) for direct and transitive dependency advisories. Check [Microsoft's .NET security releases](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) separately because the portable build bundles its own runtime.
+- Official integrations include [Microsoft's NuGet MCP](https://learn.microsoft.com/en-us/nuget/concepts/nuget-mcp-server) for package findings, [Snyk MCP](https://snyk.io/articles/snyk-mcp-cheat-sheet/) for source and dependencies, and [Semgrep MCP](https://semgrep.dev/blog/2026/semgrep-mcp-server/) for AppSec Platform findings. [Cloudflare MCP](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/) covers Cloudflare account and service configuration. Keep analysis scoped to repository source and synthetic fixtures. Exclude vault folders, signing keys, backups and recovery-key files.
+
 ## Explicit script fields and recovery-key files (0.9.1)
 
 PowerShell can receive this entry's name and numbered values only when its field-access option is enabled. A random first-instance, local-only named pipe restricts access to the current Windows SID and checks the connected PID against the live process handle. The command line contains a fixed loader and pipe name, not the user script or bound values. No value is inserted into script source, environment variables or a temporary script file. Buffers are zeroed after transfer; managed strings and process memory cannot be guaranteed immediately erased. A trusted script can still print/transmit values and Windows auditing can record execution. Administrator mode requests normal UAC; it does not bypass policy. See [the full transport and limits](docs/ENTRY-MODEL.md#storage-and-transport).
 
 Save key deliberately exports a **readable, unencrypted recovery-key file** to the user's chosen location. The UI identifies that sensitivity. This is independent of encrypted backups/exports: anyone with the recovery key and vault can recover the vault. Keep that file private and separate from the app's data directory. Clicking the revealed key copies it with the existing protected two-minute clipboard timeout.
 
-## Vault format v1
+## Vault encryption
 
-Sable 0.9.1 keeps existing SableLatch cryptographic purpose strings, format markers, module IDs and Windows binding identifiers for compatibility. Shortcuts, arguments and preferences are encrypted inside the same vault as secrets. A shortcut is a UI/behavior distinction, not plaintext storage.
+Sable preserves existing payload, attachment, recovery, and Windows binding identifiers for compatibility. Shortcuts, arguments and preferences are encrypted inside the same vault as secrets.
 
 - A cryptographically random 32-byte data key encrypts the JSON metadata using AES-256-GCM, a fresh 12-byte random nonce per write, and a 16-byte tag.
-- Associated data includes the format, vault identifier, and purpose. Each attachment has its own nonce/tag and associated data that includes its attachment ID.
-- Argon2id derives a 32-byte password wrapping key with a random 16-byte salt, 65,536 KiB memory, three passes, and one lane. These parameters are fixed by format v1 rather than accepted unbounded from an untrusted file.
+- Associated data includes the cryptographic context, vault identifier, and purpose. Each attachment has its own nonce/tag and associated data that includes its attachment ID.
 - The password wrapping key encrypts the data key. The entire password gate is then protected by **current-user DPAPI**, with app-specific entropy incorporating the Windows MachineGuid. Neither a password hash usable as a decryption bypass nor a plaintext data key is written to disk.
 - A separate random 256-bit recovery key encrypts the same data key. The displayed SL1 representation contains eight groups of hexadecimal key material and an eight-character SHA-256 checksum. The checksum detects transcription errors; it adds no secret entropy.
-- The recovery key is shown only at generation. It is not recoverable from the app settings. A user who authenticates normally can replace the current recovery gate. Older copies remain governed by their old gate.
+- The recovery key is shown only at generation. A user who authenticates normally can replace the current recovery gate. Password and recovery-key changes rewrap the same data key. They cannot revoke that key if it was already exposed, including through an older vault copy and its recovery key. After a suspected data-key compromise, move to a fresh vault and rotate the affected account credentials.
 
 DPAPI and MachineGuid provide practical Windows-user/installation binding, **not TPM-backed non-exportable hardware binding**. Windows profile/OS clones, privileged recovery, or a compromised system are outside the copied-vault-file threat model. Someone possessing the recovery key and vault can deliberately recover it elsewhere.
 
-## Backup format v1
+## Backup encryption
 
-Backup configuration generates an RSA-3072 key pair. Its public key permits automatic encryption. The private key is encrypted with AES-GCM under an Argon2id-derived backup-password key. The vault stores the public key and encrypted private key, never the backup password or unencrypted RSA private key.
+The development build creates an ML-KEM-1024 backup key pair. It stores the public encapsulation key and protects the 64-byte private seed with AES-256-GCM under the Argon2id-derived backup-password key. Automatic backups need only the public half. Versions 1 and 2 used RSA-3072 with OAEP-SHA256. Resetting the backup password enrolls a fresh ML-KEM key for future archives. [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)
 
-Each archive has a new random AES-256 key, wrapped with RSA-OAEP-SHA256. Its inner package contains the encrypted metadata, authenticated attachment blobs, and the recovery gate, but **no device/password gate**. The backup password is needed to unlock the RSA private key and outer archive. The master recovery key is still needed to obtain the vault data key. Restoring a backup therefore requires both independent credentials.
+Each v3 archive uses a fresh encapsulation and the resulting 32-byte shared secret as its AES-256-GCM key. Its inner package holds the encrypted vault index, authenticated attachment blobs and the recovery gate. Restoring requires both the backup password and the recovery key valid when that backup was created. The exact format, migration and limits are in the [offline security review](docs/OFFLINE-SECURITY.md).
 
 Older backups need their original passwords/keys. Restoring creates a new app-password gate for the destination Windows environment. Retention only deletes archives generated for the same vault ID after a successful new archive write.
 
 ## Password-only transfer exports
 
-`SableLatchExport/1` is separate from the two-credential backup format. The export contains only entries, folders and attachment bytes inside one authenticated AES-256-GCM envelope. Its key uses Argon2id with a fresh cryptographically random 16-byte salt per export, 65,536 KiB, three passes and one lane; AES uses a fresh 12-byte nonce and 16-byte tag. Associated data binds the format, fixed KDF suite and encryption purpose. The file cannot supply arbitrary KDF costs. Only the format marker, salt and encryption envelope are readable; the password and original recovery key are not written into the file.
+An export contains entries, folders and attachment bytes inside one authenticated AES-256-GCM envelope. Its key uses the Argon2id profile for its format and a fresh random 16-byte salt per export. AES uses a fresh 12-byte nonce and 16-byte tag. Associated data binds the format, fixed KDF suite and encryption purpose. Only the format marker, salt and encryption envelope are readable.
 
 The whole payload is authenticated and validated before import writes. Unknown provider payloads/version numbers survive; item/folder/attachment identifiers are remapped on merge. Destination credentials/settings are preserved. Save failures may leave unreferenced encrypted attachment blobs; the existing orphan-cleanup path can remove those. No plaintext transfer temporary file is written. Serialization strings/JSON copies have the memory limitations described below. Imports/exports run only on request and have no permanent cache, service or listener.
 
@@ -39,6 +67,8 @@ Unique salts prevent reusable precomputed rainbow-table attacks. They do not pre
 
 Reference: [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 ## Memory and clipboard
+
+In index version 2, labels, descriptions, folder names and presentation flags are available while browsing. Each entry's value, username, password, script bindings and advanced configuration stay in an AES-GCM record. HKDF-SHA256 derives its key from the vault data key and a purpose string including the vault and entry IDs. Authenticated data binds the same IDs. Windows protects the idle session key and quick-PIN process secret with same-process CryptProtectMemory. Lock invalidates the session used by existing entry references. The [offline security review](docs/OFFLINE-SECURITY.md) describes compatibility, operations that expose plaintext and limits on compromised endpoints.
 
 ### Process-only quick PIN
 
@@ -84,7 +114,7 @@ Logical deletion removes active references. It does not securely erase SSD histo
 
 ## Verification performed / required
 
-The bundled suite tests actual Argon2/AES/RSA operations, wrong credentials, tampering, device-protector separation, recovery transfer, password/key changes, two-credential backups, encrypted attachment round trips, unknown provider payload preservation, atomic mutation failure, folder validation, and session/Trash policies.
+The bundled suite tests Argon2id, AES-GCM, ML-KEM and legacy RSA operations, wrong credentials, tampering, device-protector separation, recovery transfer, password/key changes, two-credential backups, encrypted attachment round trips, unknown provider payload preservation, atomic mutation failure, folder validation, and session/Trash policies.
 
 The real DPAPI call failed inside the restricted build session. The visual harness uses a Debug-only device adapter with an ephemeral key. Release must be tested from a normal Windows account for real DPAPI round trips, second-computer rejection/recovery, lock/unlock and sleep behavior, clipboard integration, startup registration, hotkey collisions, multiple monitors, and Windows 10/11 edition compatibility. An independent cryptographic/application security review remains required before presenting this as a production password manager.
 
@@ -139,7 +169,7 @@ Only host code owns fields, decrypted documents, clipboard operations and proces
 
 PuTTY is a reviewed host capability, not code embedded in the ZIP. The chosen local executable must have a valid cached Windows Authenticode trust result, Simon Tatham publisher identity, PuTTY original filename and a version supporting -pwfile. Its file is held open without write/delete sharing through launch and transfer. Consent binds the module manifest, entry ID, target/options and executable SHA-256. Changed destinations, binaries, packages and newly imported entries require review. Approvals are bounded, device-protected and excluded from exports and backups.
 
-The pipe uses 256 random name bits, one instance, first-instance exclusivity, a current-user-only protected DACL and PIPE_REJECT_REMOTE_CLIENTS. The server holds the launched process handle and checks GetNamedPipeClientProcessId before sending any password bytes. A wrong client aborts the operation; there is no insecure fallback. The password is a single UTF-8 line, never an argument, environment value, clipboard value, log entry or temporary file. Host-owned mutable JSON-transfer and pipe-write buffers are zeroed, including failure/cancellation paths. This does not guarantee physical erasure of the unlocked document, .NET strings, kernel buffers or PuTTY memory.
+The pipe uses 256 random name bits, one instance, first-instance exclusivity, a current-user-only protected DACL and PIPE_REJECT_REMOTE_CLIENTS. The server holds the launched process handle and checks GetNamedPipeClientProcessId before sending any password bytes. A wrong client aborts the operation; there is no insecure fallback. The password is a single UTF-8 line, never an argument, environment value, clipboard value, log entry or temporary file. Host-owned mutable JSON-transfer and pipe-write buffers are zeroed, including failure/cancellation paths. The selected entry can leave transient copies in .NET strings, kernel buffers and PuTTY memory.
 
 A temporary non-secret PuTTY session isolates each connection from existing logging, local proxy commands, remote commands, agent forwarding and connection-sharing settings. It is removed after the handoff. Crash leftovers contain no password. Session cancellation and a 15-second timeout close the pipe and stop only the pending launched child; already established connections are independent. PuTTY still performs server host-key verification. The expected host fingerprint can be pinned per entry. This design does not protect a compromised Windows account, injected PuTTY process, administrator or kernel attacker, and does not prevent capture of PuTTY's own window.
 
@@ -154,7 +184,7 @@ The saved password remains encrypted in the vault. On explicit launch, host code
 
 This replaces the earlier in-memory ActiveX helper design and changes its exposure boundary. Same-user software can capture the temporary blob and decrypt it. Deleting the original file neither revokes a captured copy nor guarantees secure erasure. Startup/cancellation/failure/exit cleanup is best effort, with a next-start sweep for crash leftovers. Launch detection is not proof that mstsc read the file or authenticated. Current Windows policy may refuse embedded credentials; no NLA/CredSSP downgrade or alternate credential-store fallback is attempted. Version 0.8.2 uses authentication level 2 so Windows can offer an explicit certificate-warning override; accepting an unverified certificate reduces protection against server impersonation. The app never automatically accepts it, and Windows policy can still block the connection.
 
-The unlocked document still holds decrypted JSON; mutable conversion arrays are cleared, but Windows/client memory, paging and dumps are outside Sable's control. First-use approval includes the new delivery method and copy mode. Modules never receive the password. The external mstsc session and its saving/capture behavior are controlled by Windows, not Sable; existing sessions survive vault locking. See [full lifecycle and limitations](docs/RDP-DESIGN.md).
+Launching a connection opens the selected entry’s fields in memory. Sable clears its mutable handoff buffers. Windows, the managed runtime and the client can retain copies. First-use approval includes the new delivery method and copy mode. Modules never receive the password. The external mstsc session and its saving/capture behavior are controlled by Windows, not Sable; existing sessions survive vault locking. See [full lifecycle and limitations](docs/RDP-DESIGN.md).
 
 Host 0.8.5 enables normal RDP clipboard sharing and removes its previous resource/performance overrides. Windows/client defaults and server policy apply. First-use review is refreshed to describe that resource behavior. This is separate from Sable's local sensitive-copy clearing policy.
 

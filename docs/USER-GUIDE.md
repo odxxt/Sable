@@ -126,7 +126,7 @@ ZIP modules are restricted definitions, not executable plugins. They cannot read
 
 Install SSH · PuTTY, then create **+ → New entry → Connection → SSH · PuTTY**. Enter name, host, username and password. **More options** contains port, expected server fingerprint, IPv4/IPv6 preference, compression, keepalive and font/size. Module settings detect PuTTY or let you Browse. If absent, Download PuTTY opens the official download site; PuTTY is not bundled.
 
-Click launches PuTTY by default. The first-use review can remember the connection on this Windows environment; changes to target/options, package or verified executable ask again. Host code sends the password only through a protected, random, single-use named pipe after checking that the reader is the exact launched PuTTY process. The launch path does not put it in arguments, environment, a file, logs or clipboard. Explicit Copy/Run and copy choices can copy it through Sable's sensitive clipboard path. The unlocked document and PuTTY still hold credentials in memory.
+Click launches PuTTY by default. The first-use review can remember the connection on this Windows environment; changes to target/options, package or verified executable ask again. Host code sends the password only through a protected, random, single-use named pipe after checking that the reader is the exact launched PuTTY process. The launch path does not put it in arguments, environment, a file, logs or clipboard. Explicit Copy/Run and copy choices can copy it through Sable's sensitive clipboard path. Sable opens the selected connection’s private fields for launch. Managed strings and PuTTY can retain copies.
 
 PuTTY checks the server's host key. An expected fingerprint can be configured. Locking cancels pending delivery; established SSH sessions remain open. SSH private keys, saved PuTTY sessions, proxies/tunnels and remote commands are not implemented.
 
@@ -169,7 +169,9 @@ Entry creation/edit dates are encrypted. **Advanced → Activity & audit → Sav
 
 Advanced → Import & export uses a separate export password. It includes folders, entries including Trash, timestamps, unknown types and attachments. Imports assign new IDs and preserve destination credentials/settings. Importing twice creates duplicates. Passwords/PIN enrollment, backup configuration, local action approvals and audit history are not transferred. Unknown module entries remain unavailable until installed separately.
 
-Random salts and Argon2id make password guessing more expensive; offline archives cannot enforce attempt limits. Use long unique passphrases. Losing an export password cannot be fixed with the vault recovery key. A replacement recovery key applies to the current vault, not older backups/copies. If both normal access and the appropriate recovery key are lost, a reset cannot decrypt the old vault; preserve the files and start a separate vault.
+Random salts prevent shared password-guessing work across files, and Argon2id raises the cost of each guess. Use long, unique passphrases, especially for portable exports. An export requires its own password. If both normal access and the appropriate recovery key are lost, preserve the old vault files and start a separate vault.
+
+New encrypted exports and newly set vault or backup passwords use the 128 MiB Argon2id profile. Existing files still open with their original credentials. Change the app password to upgrade its Argon2id cost. The development build saves existing entries in the new on-demand format at the next vault write. Keep an encrypted backup readable by your older installation before switching builds. Set a new backup password to enroll ML-KEM for future backups. Creating a full export now asks for the current vault password as well as the separate export password. Once a file uses the new profile, open it with a build that supports that profile. Keep older backup passwords and recovery keys for the archives that still need them.
 
 ## Updating or moving
 
@@ -179,7 +181,7 @@ A custom data location uses `Sable.exe --data-dir "C:\path\to\vault"`. Do not ru
 
 ## Preview limits and development
 
-This is an unaudited preview for Windows 10/11 x64. A full Windows/DPI/capture compatibility matrix remains outstanding. Native WPF has no browser engine or resident service, but memory use is not zero: Argon2 uses 64 MiB during derivation, unlocked metadata is one document, and large transfers need temporary memory. Attachment limit is 64 MiB each; metadata and archive limits are 256 MiB. Long entry lists are virtualized.
+This is an unaudited preview for Windows 10/11 x64. A full Windows/DPI/capture compatibility matrix remains outstanding. Argon2id uses 64 or 128 MiB of work memory during derivation. In the development build, the unlocked browsing index holds labels and sealed records. Bulk transfers use additional temporary memory. Attachment limit is 64 MiB each. Metadata and archive limits are 256 MiB. Long entry lists are virtualized.
 
 Executable third-party plugins, screenshot capture UI, SSH-key authentication, a rich-text composing editor, browser autofill, installer mode, auto-updates, application code signing and additional languages are not shipped. Theme presets are data-only. Window position and shortcut metadata are unencrypted `window.json` / `host.json`; they contain no vault values.
 

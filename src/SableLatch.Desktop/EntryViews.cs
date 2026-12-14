@@ -33,19 +33,19 @@ public sealed class RowModel : System.ComponentModel.INotifyPropertyChanged
     public Visibility LoginVisibility { get; init; }
 
     public bool Available { get; init; }
-    public Brush EntryBackground => EntryColors.Brush(Item.Advanced?.Color);
+    public Brush EntryBackground => EntryColors.Brush(Item.Appearance.Color);
     public bool ModuleAction { get; init; }
     public bool Shortcut { get; init; }
-    public Visibility ActionVisibility => !Copied && !Started && !DeleteArmed && Available && (ModuleAction || Item.Advanced?.Action?.Enabled == true) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ActionVisibility => !Copied && !Started && !DeleteArmed && Available && (ModuleAction || Item.Appearance.HasAction) ? Visibility.Visible : Visibility.Collapsed;
     public bool RdpAction { get; init; }
     public bool TypeAction { get; init; }
     public bool NetworkAction { get; init; }
-    private bool CopiesOnAction => Item.ClickBehavior == "run-copy" || Item.Advanced?.Action?.CopyOnRun == true || Item.ClickBehavior == "auto" && RdpAction && Item.Field("copyOnLaunch") == "true";
+    private bool CopiesOnAction => Item.ClickBehavior == "run-copy" || Item.Appearance.CopiesOnRun || Item.ClickBehavior == "auto" && RdpAction && Item.Appearance.ConnectionCopies;
     public string ActionLabel => NetworkAction ? "Apply network change" : TypeAction ? "Type clipboard" : RdpAction ? (CopiesOnAction ? "Launch & copy password" : "Launch") : ModuleAction && Shortcut && CopiesOnAction ? "Run & copy password" : CopiesOnAction ? "Run & copy" : "Run";
     public Visibility ActionCopyVisibility => CopiesOnAction ? Visibility.Visible : Visibility.Collapsed;
     public string ActionIconKind => CopiesOnAction ? "run-copy" : "run";
     private bool MainClickRuns => TypeAction || NetworkAction || Item.ClickBehavior is "run" or "run-copy" || Item.ClickBehavior != "copy" && Shortcut;
-    public Visibility GridSecondaryVisibility => !MainClickRuns && Available && (ModuleAction || Item.Advanced?.Action?.Enabled == true) ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility GridSecondaryVisibility => !MainClickRuns && Available && (ModuleAction || Item.Appearance.HasAction) ? Visibility.Visible : Visibility.Collapsed;
     public Visibility GridIconVisibility => Copied || Started ? Visibility.Hidden : Visibility.Visible;
 }
 
@@ -204,9 +204,9 @@ public partial class MainWindow
             var provider = content.Find(i.ContentType); var available = provider is not null && i.ContentVersion == provider.Descriptor.Version && !doc.Settings.DisabledModules.Contains(i.ContentType) && ModuleAvailable(i);
             return new RowModel
             {
-                Item = i, Title = string.IsNullOrWhiteSpace(i.Label) ? i.IsSensitive ? "Secret" : i.Field("text").Split('\n')[0] : i.Label,
+                Item = i, Title = string.IsNullOrWhiteSpace(i.Label) ? i.IsSensitive ? "Secret" : provider?.Descriptor.Name ?? "Entry" : i.Label,
                 Shortcut = IsShortcut(provider),
-                Subtitle = !available ? "Module unavailable" : provider is DeclarativeProvider { Package.Manifest.Handler: "type" or "network-profile" } extra ? TemplateName(extra) : IsShortcut(provider) ? "Shortcut · " + (provider is ShortcutProvider ? ActionKindName(i.Advanced?.Action?.Kind) : provider!.Descriptor.Name) : i.IsSensitive ? "Secret · ••••••••" : string.IsNullOrWhiteSpace(i.Label) ? "Text" : i.Field("text").Replace('\n', ' '),
+                Subtitle = !available ? "Module unavailable" : provider is DeclarativeProvider { Package.Manifest.Handler: "type" or "network-profile" } extra ? TemplateName(extra) : IsShortcut(provider) ? "Shortcut · " + (provider is ShortcutProvider ? ActionKindName(i.Appearance.Kind) : provider!.Descriptor.Name) : i.IsSensitive ? "Secret · ••••••••" : provider?.Descriptor.Name ?? "Entry",
                 Symbol = provider?.Descriptor.Symbol ?? "\uE74C", DeleteArmed = armedDelete == i.Id, Available = available, PendingPassword = pendingLogin == i.Id,
                 IconKind = provider is DeclarativeProvider declared ? declared.Package.Manifest.Icon : i.ContentType switch { "sable.secret" => "secret", "sable.login" => "login", "sable.shortcut" => "shortcut", _ => "note" },
                 ModuleAction = provider is DeclarativeProvider, RdpAction = provider is DeclarativeProvider { Package.Manifest.Handler: "rdp" },
@@ -323,7 +323,7 @@ public partial class MainWindow
             var launchCopy = new MenuItem { Header = "Launch & copy", IsEnabled = row.Available }; launchCopy.Click += (_, _) => RunRdp(row.Item, true); menu.Items.Add(launchCopy);
             menu.Items.Add(new Separator());
         }
-        if ((row.ModuleAction || row.Item.Advanced?.Action?.Enabled == true) && !row.RdpAction)
+        if ((row.ModuleAction || row.Item.Appearance.HasAction) && !row.RdpAction)
         {
             var run = new MenuItem { Header = row.ActionLabel, IsEnabled = row.Available };
             run.Click += async (_, _) =>

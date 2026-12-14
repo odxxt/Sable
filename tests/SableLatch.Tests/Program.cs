@@ -16,6 +16,8 @@ const string newPassword = "A-new-local-test-passphrase";
 var path = TestDir("vault"); using var vault = new VaultStore(path, device);
 var timer = Stopwatch.StartNew(); var recovery = vault.Create(password); timer.Stop();
 Console.WriteLine($"Initial key derivation + create: {timer.ElapsedMilliseconds} ms");
+var initialEnvelope = Codec.Decode<VaultEnvelope>(File.ReadAllBytes(vault.FilePath));
+Check(initialEnvelope.Format == "SableLatch/2", "New vaults use the current password profile");
 Check(Crypto.ParseRecoveryKey(recovery).Length == 32, "Recovery key has 256 bits and passes checksum");
 Reject(() => Crypto.ParseRecoveryKey(recovery[..^1] + (recovery[^1] == '0' ? '1' : '0')), "Recovery typo rejected");
 var itemId = Guid.NewGuid(); var folderId = Guid.NewGuid(); var blob = vault.SaveAttachment(Encoding.UTF8.GetBytes("image-payload-canary-19a3"));
@@ -51,9 +53,50 @@ using (var recoveryTest = new VaultStore(path, device)) Reject(() => recoveryTes
 var backupPassword = "A-separate-backup-passphrase";
 vault.Mutate(d => d.Backup = Backups.Configure(backupPassword));
 var backup = Backups.Create(vault);
+Check(Codec.Decode<BackupArchive>(backup).Format == "SableBackup/3", "New backup password enrollments use ML-KEM-1024");
 Check(!Encoding.UTF8.GetString(backup).Contains("canary"), "Backup does not expose plaintext entry data");
 Reject(() => Backups.Open(backup, "wrong-backup-passphrase"), "Backup cannot be opened with wrong password");
 var package = Backups.Open(backup, backupPassword);
+var legacyBackupSalt = Crypto.Random(16);
+var legacyBackupKey = Crypto.Derive(backupPassword, legacyBackupSalt);
+var legacyBackupArchiveKey = Crypto.Random();
+try
+{
+    using var rsa = RSA.Create(3072);
+    var privateBytes = rsa.ExportPkcs8PrivateKey();
+    try
+    {
+        // Original archives had no format marker inside the backup capability.
+        var legacyBackup = Codec.Encode(new
+        {
+            Format = "SableLatchBackup/1",
+            Capability = new
+            {
+                PasswordSalt = legacyBackupSalt,
+                PublicKey = rsa.ExportSubjectPublicKeyInfo(),
+                PrivateKey = Crypto.Seal(legacyBackupKey, privateBytes, "SableLatchBackup/1/private")
+            },
+            WrappedKey = rsa.Encrypt(legacyBackupArchiveKey, RSAEncryptionPadding.OaepSHA256),
+            Archive = Crypto.Seal(legacyBackupArchiveKey, Codec.Encode(package), "SableLatchBackup/1/archive")
+        });
+        Check(Backups.Open(legacyBackup, backupPassword).VaultId == vault.VaultId,
+            "Original backups open without a capability format marker");
+        var currentCapability = vault.Document!.Backup;
+        var legacyCapability = Codec.Decode<BackupArchive>(legacyBackup).Capability;
+        vault.Mutate(d => d.Backup = legacyCapability);
+        var unattendedLegacy = Backups.Create(vault);
+        Check(Codec.Decode<BackupArchive>(unattendedLegacy).Format == "SableLatchBackup/1" &&
+              Backups.Open(unattendedLegacy, backupPassword).VaultId == vault.VaultId,
+            "Existing backup configurations keep working until their password is reset");
+        vault.Mutate(d => d.Backup = currentCapability);
+    }
+    finally { CryptographicOperations.ZeroMemory(privateBytes); }
+}
+finally
+{
+    CryptographicOperations.ZeroMemory(legacyBackupKey);
+    CryptographicOperations.ZeroMemory(legacyBackupArchiveKey);
+}
 Reject(() => VaultStore.RestorePackage(package, priorRecovery, password, TestDir("bad-recovery"), otherDevice), "Backup password alone does not restore without correct recovery key");
 var restored = TestDir("restored"); VaultStore.RestorePackage(package, recovery, password, restored, otherDevice);
 using (var store = new VaultStore(restored, otherDevice)) { store.Unlock(password); Check(store.Document!.Items.Single().Attachments.Single() == blob && Encoding.UTF8.GetString(store.ReadAttachment(blob)).Contains("canary"), "Backup restores entries and attachments with both credentials"); }
@@ -61,6 +104,51 @@ Reject(() => VaultStore.RestorePackage(package, recovery, password, restored, ot
 var corrupted = Codec.Decode<VaultEnvelope>(File.ReadAllBytes(vault.FilePath)); corrupted.Data.Ciphertext[0] ^= 1;
 var corruptDir = TestDir("corrupt"); Directory.CreateDirectory(corruptDir); File.WriteAllBytes(Path.Combine(corruptDir, "vault.sable"), Codec.Encode(corrupted));
 using (var store = new VaultStore(corruptDir, device)) Reject(() => store.Unlock(newPassword), "Tampered vault ciphertext rejected");
+using (var legacyVault = new VaultStore(TestDir("legacy-vault"), device))
+{
+    Directory.CreateDirectory(legacyVault.DirectoryPath);
+    var salt = Crypto.Random(16);
+    var dataKey = Crypto.Random();
+    var legacyKey = Crypto.Derive(password, salt);
+    var recoveryKey = Crypto.ParseRecoveryKey(Crypto.NewRecoveryKey());
+    var id = Guid.NewGuid();
+    try
+    {
+        var original = new VaultEnvelope
+        {
+            Format = "SableLatch/1", VaultId = id, PasswordSalt = salt,
+            DeviceGate = device.Protect(Codec.Encode(Crypto.Seal(legacyKey, dataKey, $"SableLatch/1/{id:D}/password"))),
+            RecoveryGate = Crypto.Seal(recoveryKey, dataKey, $"SableLatch/1/{id:D}/recovery"),
+            Data = Crypto.Seal(dataKey, Codec.Encode(new VaultDocument { Items = [new VaultItem { ContentType = "sable.text", Payload = JsonSerializer.SerializeToElement(new { text = "legacy-record-canary" }) }] }), $"SableLatch/1/{id:D}/data")
+        };
+        var originalBytes = Codec.Encode(original);
+        File.WriteAllBytes(legacyVault.FilePath, originalBytes);
+        legacyVault.Unlock(password);
+        legacyVault.VerifyPassword(password);
+        Check(legacyVault.Document!.Items.Single().ContentType == "sable.secret" && legacyVault.Document.Items.Single().Field("text") == "legacy-record-canary",
+            "A legacy text entry keeps its original private value during migration");
+        Check(File.ReadAllBytes(legacyVault.FilePath).SequenceEqual(originalBytes), "Opening an original vault does not rewrite it");
+        legacyVault.ChangePassword(newPassword);
+        var upgraded = Codec.Decode<VaultEnvelope>(File.ReadAllBytes(legacyVault.FilePath));
+        Check(upgraded.Format == "SableLatch/2" && !upgraded.PasswordSalt.SequenceEqual(salt),
+            "Changing an original vault password upgrades the profile and salt");
+        legacyVault.Lock();
+        legacyVault.Unlock(newPassword);
+        Check(legacyVault.IsUnlocked && legacyVault.VaultId == id, "Upgraded vault reopens with the new password");
+        Check(legacyVault.Document!.Items.Single().Field("text") == "legacy-record-canary",
+            "An upgraded legacy entry reopens on demand after restart");
+        legacyVault.Lock();
+        upgraded.Format = "SableLatch/1";
+        File.WriteAllBytes(legacyVault.FilePath, Codec.Encode(upgraded));
+        Reject(() => legacyVault.Unlock(newPassword), "Changing the vault format marker cannot downgrade its password gate");
+    }
+    finally
+    {
+        CryptographicOperations.ZeroMemory(legacyKey);
+        CryptographicOperations.ZeroMemory(dataKey);
+        CryptographicOperations.ZeroMemory(recoveryKey);
+    }
+}
 var backupCorrupt = Codec.Decode<BackupArchive>(backup); backupCorrupt.Archive.Tag[0] ^= 1; Reject(() => Backups.Open(Codec.Encode(backupCorrupt), backupPassword), "Tampered backup rejected");
 var attachmentPath = Directory.GetFiles(Path.Combine(path,"attachments")).Single(); var attachmentOriginal = File.ReadAllBytes(attachmentPath); var badAttachment = Codec.Decode<SealedBox>(attachmentOriginal); badAttachment.Tag[0] ^= 1; File.WriteAllBytes(attachmentPath, Codec.Encode(badAttachment)); Reject(() => vault.ReadAttachment(blob), "Tampered attachment rejected"); File.WriteAllBytes(attachmentPath, attachmentOriginal);
 var now = DateTimeOffset.UtcNow; var doc = new VaultDocument();
@@ -169,15 +257,18 @@ Reject(() => journal.Record(AuditEvent.Started), "Unreadable audit history is no
 Check(File.ReadAllBytes(journal.FilePath).SequenceEqual(damagedHistory), "Failed audit append preserves the previous file");
 const string exportPassword = "Independent-export-passphrase-2026";
 vault.Mutate(d => d.Folders.First().Icon = "star");
-var exported = Transfers.Create(vault, exportPassword);
-var exportedAgain = Transfers.Create(vault, exportPassword);
+Reject(() => Transfers.Create(vault, exportPassword, "6290"), "An unlocked session and its valid PIN cannot authorize bulk export");
+Reject(() => Transfers.Create(vault, exportPassword, password, new CancellationToken(true)), "A cancelled session cannot start a bulk export");
+var exported = Transfers.Create(vault, exportPassword, password);
+var exportedAgain = Transfers.Create(vault, exportPassword, password);
 Check(!exported.SequenceEqual(exportedAgain), "Repeated exports are independently randomized");
 var exportEnvelope = Codec.Decode<TransferArchive>(exported);
 var secondEnvelope = Codec.Decode<TransferArchive>(exportedAgain);
+Check(exportEnvelope.Format == "SableLatchExport/2", "New exports use the current password profile");
 Check(!exportEnvelope.Salt.SequenceEqual(secondEnvelope.Salt) && exportEnvelope.Salt.Length == 16, "Every export has its own 128-bit salt");
 Check(!exportEnvelope.Data.Nonce.SequenceEqual(secondEnvelope.Data.Nonce), "Every export has a fresh AES-GCM nonce");
 Check(!Encoding.UTF8.GetString(exported).Contains("canary") && !Encoding.UTF8.GetString(exported).Contains(recovery), "Export exposes neither entry data nor recovery key");
-Reject(() => Transfers.Create(vault, "short"), "Weak-length export passwords rejected");
+Reject(() => Transfers.Create(vault, "short", password), "Weak-length export passwords rejected");
 Reject(() => Transfers.Open(exported, password), "App password cannot replace the export password");
 Reject(() => Transfers.Open(exported, "wrong-export-password"), "Wrong export password rejected");
 var tamperedExport = Codec.Clone(exportEnvelope); tamperedExport.Data.Tag[0] ^= 1;
@@ -186,6 +277,21 @@ tamperedExport = Codec.Clone(exportEnvelope); tamperedExport.Salt[0] ^= 1;
 Reject(() => Transfers.Open(Codec.Encode(tamperedExport), exportPassword), "Tampered export salt rejected");
 tamperedExport = Codec.Clone(exportEnvelope); tamperedExport.Format = "SableLatchExport/99";
 Reject(() => Transfers.Open(Codec.Encode(tamperedExport), exportPassword), "Unknown export format rejected");
+tamperedExport.Format = "SableLatchExport/1";
+Reject(() => Transfers.Open(Codec.Encode(tamperedExport), exportPassword), "Changing the export format marker cannot downgrade its password gate");
+var oldExportSalt = Crypto.Random(16);
+var oldExportKey = Crypto.Derive(exportPassword, oldExportSalt);
+try
+{
+    var oldExport = new TransferArchive
+    {
+        Format = "SableLatchExport/1", Salt = oldExportSalt,
+        Data = Crypto.Seal(oldExportKey, Codec.Encode(new TransferContents()), "SableLatchExport/1/argon2id-m65536-t3-p1/aes256gcm")
+    };
+    using var legacyContents = Transfers.Open(Codec.Encode(oldExport), exportPassword);
+    Check(legacyContents.Items.Count == 0, "Original exports still open with their original passphrase");
+}
+finally { CryptographicOperations.ZeroMemory(oldExportKey); }
 using var transferred = Transfers.Open(exported, exportPassword);
 Check(transferred.Items.Count == vault.Document!.Items.Count, "Export password alone opens all entries");
 Check(transferred.Items.Single().ContentVersion == 7 && transferred.Items.Single().Payload.GetProperty("custom").GetProperty("width").GetInt32() == 700, "Export preserves unknown extension schemas");
@@ -231,7 +337,7 @@ Check(!Encoding.UTF8.GetString(File.ReadAllBytes(advancedStore.FilePath)).Contai
 advancedStore.Lock(); advancedStore.Unlock(password);
 Check(advancedStore.Document!.Items.Single().Advanced!.Action!.Target == actionCanary && advancedStore.Document.Settings.TaskbarMode == "never", "Advanced action and taskbar preference survive encrypted reopen");
 Check(advancedStore.Document.Items.Single().Field("password") == "advanced-secret-canary" && advancedStore.Document.Items.Single().IsSensitive, "Advanced options preserve login payload and sensitivity");
-var advancedExport = Transfers.Create(advancedStore, exportPassword);
+var advancedExport = Transfers.Create(advancedStore, exportPassword, password);
 Check(!Encoding.UTF8.GetString(advancedExport).Contains(actionCanary), "Encrypted export conceals action scripts");
 using var advancedTransfer = Transfers.Open(advancedExport, exportPassword);
 Transfers.Import(importedStore, advancedTransfer);
@@ -288,7 +394,7 @@ const string multilineSecret = "line-one\nline-two\r\n\nlast-line";
 advancedStore.Mutate(d => { d.Items.Single().Payload = JsonSerializer.SerializeToElement(new { username = "user", password = multilineSecret }); d.Items.Single().Advanced!.Action!.KeepTerminalOpen = true; });
 advancedStore.Lock(); advancedStore.Unlock(password);
 Check(advancedStore.Document!.Items.Single().Field("password") == multilineSecret && advancedStore.Document.Items.Single().Advanced!.Action!.KeepTerminalOpen, "Multiline secret and terminal option survive encrypted reopen exactly");
-using var multilineTransfer = Transfers.Open(Transfers.Create(advancedStore, exportPassword), exportPassword);
+using var multilineTransfer = Transfers.Open(Transfers.Create(advancedStore, exportPassword, password), exportPassword);
 Transfers.Import(importedStore, multilineTransfer);
 Check(importedStore.Document!.Items.Any(i => i.Field("password") == multilineSecret && i.Advanced?.Action?.KeepTerminalOpen == true), "Multiline secrets and terminal options survive encrypted export and import");
 ShortcutChecks.Run(Check, Reject);
@@ -317,6 +423,7 @@ moduleConsent.Remember(moduleDigest);
 Check(moduleConsent.Contains(moduleDigest), "Don't ask again stores device-protected module consent");
 Check(!new ModuleApprovals(moduleConsentDirectory, otherDevice).Contains(moduleDigest), "Moving module approval to another device requires review again");
 moduleConsent.Clear(); Check(!moduleConsent.Contains(moduleDigest), "Reset module permissions revokes remembered approval");
+SecurityRecordTests.Run(TestDir, device, Check, Reject);
 var count = results.Count; File.WriteAllLines(Path.Combine(root, "results.txt"), results.Append($"\n{count} checks passed.")); Console.WriteLine($"\n{count} checks passed.");
 
 sealed class TestDevice(byte[] key) : IDeviceProtector

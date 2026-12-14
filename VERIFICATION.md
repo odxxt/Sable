@@ -1,5 +1,14 @@
 # Verification
 
+## Unreleased vault hardening
+
+- **403 core checks passed** on .NET 10.0.15 using synthetic vaults. A deliberately invalid second entry stayed sealed during password unlock, PIN unlock, browsing, reading another entry and saving a preference. Accessing that record failed authentication. Full restore rejected it before destination writes. Tests also covered revoked references, migration of a real legacy-format text entry with fictional contents, and the full-password requirement for bulk exports. Device separation uses simulated protectors.
+- The backup implementation matched [NIST ACVP ML-KEM-1024 key-generation group 3, case 51](https://github.com/usnistgov/ACVP-Server/tree/master/gen-val/json-files/ML-KEM-keyGen-FIPS203). Windows’ native .NET ML-KEM provider independently decapsulated a backup generated with Bouncy Castle. New archives use fresh encapsulations. Altering the public key, encapsulation or AES tag prevented restoration. RSA v1 and v2 fixtures still opened.
+- **36 Windows module checks passed** in the normal Windows user session. They include CurrentUser DPAPI round trips for RDP, module signature validation, and PuTTY credential handoff with fictional data and loopback only.
+- **62 Windows UI checks passed** in the starter and window-mode rehearsal using its simulated clipboard. These covered editing and reopening entries, login copy sequencing, action approvals and window behavior. No real vault or real server credentials were used.
+- The self-contained Windows x64 preview reports .NET Core and Windows Desktop runtime **10.0.15**. It started with an empty test data directory and obtained the vault-directory lease.
+- NuGet.org reported no known advisories for the desktop application's direct and transitive package references on 29 November 2026. This check included the new Bouncy Castle dependency. The review did not include a GPU benchmark, a memory-forensics certification or an independent security audit.
+
 ## Current 9.8.0 preview
 
 - **371 core checks** and **36 native module checks** passed during release preparation. The module suite verifies catalog hashes and package signatures, confirms that the release app embeds no module ZIPs, and exercises the local credential handoff.

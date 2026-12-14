@@ -14,7 +14,7 @@ Native mstsc supports smart sizing (scaling the existing desktop) but not dynami
 
 ## Credential lifecycle
 
-1. Keep the connection settings and password encrypted in the existing vault. No permanent RDP file is stored. The unlocked vault still contains decrypted JSON in memory.
+1. Keep the connection settings and password encrypted in the existing vault. No permanent RDP file is stored. In the development build, browsing keeps connection fields sealed. Launching or editing opens the selected entry’s private fields in memory.
 2. Review first launch on this Windows account, including the destination and the temporary-file security tradeoff. Approvals bind the public profile, package, entry, system client hash, launch mode and new delivery-method identifier. Old helper approvals cannot silently authorize the new method.
 3. Convert bounded UTF-8 password bytes to UTF-16LE without an additional plaintext string. Protect them using Windows DPAPI CurrentUser with no application entropy, as required by the RDP password-51 format.
 4. Create a randomly named .rdp file in %LOCALAPPDATA%/SableLatch/RdpLaunch/<vault-id>. A protected current-user directory ACL limits access by other ordinary accounts. Reject network paths and reparse-point directories. The file holds public settings and the DPAPI blob; it never contains a plaintext password or SableLatch master key. Clear owned plaintext conversion/transfer arrays immediately after protection.

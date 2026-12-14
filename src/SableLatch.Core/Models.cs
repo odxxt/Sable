@@ -7,10 +7,15 @@ public static class Codec
     public static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, MaxDepth = 32 };
     public static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, Options);
     public static T Decode<T>(byte[] bytes) => JsonSerializer.Deserialize<T>(bytes, Options) ?? throw new InvalidDataException("Invalid data.");
-    public static T Clone<T>(T value) => Decode<T>(Encode(value));
+    public static T Clone<T>(T value)
+    {
+        var bytes = Encode(value);
+        try { return Decode<T>(bytes); }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+    }
 }
 
-public sealed class VaultItem
+public sealed partial class VaultItem
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string ContentType { get; set; } = "sable.secret";
@@ -18,18 +23,22 @@ public sealed class VaultItem
     public string Label { get; set; } = "";
     public string Description { get; set; } = "";
     public string ClickBehavior { get; set; } = "auto";
-    public Dictionary<string, string> ScriptValues { get; set; } = [];
+    public Dictionary<string, string> ScriptValues { get => ReadFields().ScriptValues; set => WritableFields().ScriptValues = value; }
     public bool IsSensitive { get; set; } = true;
-    public AdvancedEntry? Advanced { get; set; }
+    public AdvancedEntry? Advanced { get => ReadFields().Advanced; set => WritableFields().Advanced = value; }
     public Guid? FolderId { get; set; }
     public int Order { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset? CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
-    public JsonElement Payload { get; set; } = JsonSerializer.SerializeToElement(new { text = "" });
+    public JsonElement Payload { get => ReadFields().Payload; set => WritableFields().Payload = value; }
     public List<Guid> Attachments { get; set; } = [];
     public string? ModuleSchema { get; set; }
-    public string Field(string key) => Payload.ValueKind == JsonValueKind.Object && Payload.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    public string Field(string key)
+    {
+        var payload = Payload;
+        return payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    }
 }
 
 public sealed class VaultFolder
@@ -75,6 +84,19 @@ public sealed class Preferences
 
 public sealed class VaultDocument
 {
+    internal VaultDocument CopyMetadata()
+    {
+        var header = (VaultDocument)MemberwiseClone();
+        header.Items = [];
+        return Codec.Clone(header);
+    }
+
+    internal VaultDocument EditableCopy()
+    {
+        var copy = CopyMetadata();
+        copy.Items = Items.Select(i => i.EditableCopy()).ToList();
+        return copy;
+    }
     public int Version { get; set; } = 1;
     public long Revision { get; set; }
     public List<VaultItem> Items { get; set; } = [];
@@ -101,8 +123,8 @@ public sealed class VaultDocument
         }
         foreach (var i in Items)
         {
-            if (i.Description is null || i.Description.Length > 2000 || i.ClickBehavior is not ("auto" or "copy" or "run" or "run-copy") || i.ScriptValues is null || i.ScriptValues.Count > 20 || i.ScriptValues.Any(p => !ScriptBindings.IsValueName(p.Key) || p.Value is null || p.Value.Length > 100_000)) throw new InvalidDataException("Invalid entry details.");
-            i.Advanced?.Validate();
+            if (i.Description is null || i.Description.Length > 2000 || i.ClickBehavior is not ("auto" or "copy" or "run" or "run-copy")) throw new InvalidDataException("Invalid entry details.");
+            i.ValidateFields();
             if (i.Id == Guid.Empty || string.IsNullOrWhiteSpace(i.ContentType) || i.ContentVersion < 1 || i.FolderId is Guid f && !folders.ContainsKey(f)) throw new InvalidDataException("Invalid entry.");
         }
         var s = Settings;
@@ -126,7 +148,7 @@ public static class ItemOperations
     public static VaultItem DuplicateDraft(VaultDocument doc, Guid id)
     {
         var source = doc.Items.Single(i => i.Id == id && i.DeletedAt is null);
-        var copy = Codec.Clone(source);
+        var copy = source.PlainCopy();
         copy.Id = Guid.NewGuid(); copy.CreatedAt = null; copy.UpdatedAt = null; copy.DeletedAt = null;
         copy.Order = doc.Items.Where(i => i.FolderId == source.FolderId && i.DeletedAt is null).Select(i => i.Order).DefaultIfEmpty(-1).Max() + 1;
         var name = string.IsNullOrWhiteSpace(source.Label) ? "Entry" : source.Label;

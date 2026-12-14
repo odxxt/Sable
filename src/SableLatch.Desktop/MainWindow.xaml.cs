@@ -260,7 +260,7 @@ public partial class MainWindow : Window
     }
     private static void ReleaseUnlockMemory()
     {
-        // Argon2 intentionally uses 64 MiB during authentication; release its temporary
+        // Argon2 allocates substantial memory during authentication; release its temporary
         // buffers at the operation boundary rather than keeping them resident while idle.
         System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);

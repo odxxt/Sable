@@ -1,6 +1,8 @@
 # Third-party components
 
-The portable package includes Microsoft .NET and Windows Desktop Runtime 10.0.11. Their license and third-party notices are included beside the portable executable as `DOTNET-LICENSE.txt`, `DOTNET-THIRD-PARTY-NOTICES.txt` and `WINDOWSDESKTOP-LICENSE.txt`. The runtime's notices govern its constituent components.
+Release 9.8.0 shipped Microsoft .NET and Windows Desktop Runtime 10.0.11. The development security preview uses 10.0.15. The runtime's license and third-party notices govern its constituent components.
+
+BouncyCastle.Cryptography 2.7.0 implements ML-KEM-1024 in the development build. Its license accompanies the portable binary and is available in the [included license file](docs/BOUNCYCASTLE-LICENSE.md). [Bouncy Castle for C#](https://www.bouncycastle.org/download/bouncy-castle-c/)
 
 The application uses Konscious.Security.Cryptography.Argon2 1.3.1 and Konscious.Security.Cryptography.Blake2 1.1.1, Copyright (c) 2024 Keef Aragon, under the MIT license. Package metadata identifies the upstream source as https://github.com/kmaragon/Konscious.Security.Cryptography at commit 4ed95a5377e411506ca6868409b5c7d7ecaa859b.
 

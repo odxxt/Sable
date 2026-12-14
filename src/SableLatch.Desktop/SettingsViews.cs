@@ -125,6 +125,9 @@ public partial class MainWindow
         var keep = Input(stack, "Keep latest backups (1–100)", s.BackupKeep.ToString());
         var password = Password(stack, vault.Document.Backup is null ? "Set backup password · at least 12 characters" : "New backup password · leave blank to keep current");
         var confirm = Password(stack, "Confirm backup password if changing");
+        password.ToolTip = "Use a unique, randomly generated passphrase. Keep it separate from the recovery key.";
+        if (vault.Document.Backup is { Format: not "SableBackup/3" })
+            stack.Children.Add(Text("Set a new backup password to use post-quantum protection for future backups.", 11, true));
         stack.Children.Add(Text(s.LastBackupAt is null ? "No backup has been recorded yet." : "Last backup: " + s.LastBackupAt.Value.ToLocalTime().ToString("g"), 11, true));
         SettingsSave(stack, AsyncButton("Save backup settings", async () =>
         {
@@ -182,7 +185,7 @@ public partial class MainWindow
         var stack = Form("Sable.", "A little space. Only yours.", "about", parent: ShowSettings);
         stack.Children.Add(Text("Version " + typeof(App).Assembly.GetName().Version!.ToString(3) + " · Preview", 11, true));
         stack.Children.Add(Text("Portable for Windows 10 and 11 (64-bit). Built with native Windows UI, without a browser engine or background network service."));
-        stack.Children.Add(Text("Local encryption: AES-256-GCM\nPassword protection: Argon2id\nDevice protection: Windows DPAPI\nBackup wrapping: RSA-OAEP + AES-GCM", 12, true));
+        stack.Children.Add(Text("Local encryption: AES-256-GCM\nPassword protection: Argon2id\nDevice protection: Windows DPAPI\nNew backup keys: ML-KEM-1024", 12, true));
         stack.Children.Add(Text("This first build has automated checks, but has not received an independent security audit. An unlocked or compromised computer can expose displayed and copied data.", 11, true));
         stack.Children.Add(Button("Open app folder", () => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", AppContext.BaseDirectory) { UseShellExecute = true })));
         stack.Children.Add(Button("Exit Sable", ExitApp));
