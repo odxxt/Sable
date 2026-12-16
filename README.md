@@ -2,7 +2,9 @@
 
 Sable keeps secrets, logins, shortcuts and server connections close at hand in a compact Windows tray app with a local encrypted vault.
 
-[**Download Sable for Windows x64**](https://github.com/odxxt/Sable/releases/tag/v9.8.0) · [User guide](docs/USER-GUIDE.md) · [Documentation](docs/README.md)
+[**Download Sable for Windows x64**](https://github.com/odxxt/Sable/releases/tag/v9.8.1) · [User guide](docs/USER-GUIDE.md) · [Documentation](docs/README.md)
+
+> **Upgrading an existing vault?** Quit Sable, keep a tested backup of your full data folder, and try v9.8.1 on a separate copy first. The first successful save in v9.8.1 migrates the vault. Older versions cannot open the migrated vault.
 
 <p align="center">
   <img src="docs/images/grid.png" width="300" alt="Sable's two-column grid with folders and saved entries">
@@ -29,7 +31,7 @@ See the [changelog](CHANGELOG.md) for earlier releases.
 
 Sable is available as a portable app for **Windows 10 and 11, x64**. The ZIP includes the .NET Desktop Runtime. An installer is planned.
 
-1. Download **Sable-v9.8.0-win-x64.zip** from the [release page](https://github.com/odxxt/Sable/releases/tag/v9.8.0).
+1. Download **Sable-v9.8.1-win-x64.zip** from the [release page](https://github.com/odxxt/Sable/releases/tag/v9.8.1).
 2. Extract the entire ZIP to a writable folder and open **Sable.exe**.
 3. Create or restore your vault. Keep your recovery key somewhere private outside the vault.
 4. Open Sable from the tray or press **Ctrl+Alt+Space**, then choose **+ → New entry**.
