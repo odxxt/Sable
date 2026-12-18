@@ -14,17 +14,25 @@ The script uses your Windows Documents folder, creates **Sable** inside it, open
 
 ## Update an existing copy
 
+In **Settings → About Sable**, choose **Check for updates**. This manual check works even with daily notifications off. When a release is available, press **Update to v… and restart**. Stay on the page while Sable verifies the package. It closes the vault, updates this copy and reopens with the same data folder. Unlock with your full password.
+
+**Getting the button on the first 9.9.0 build.** Open **Settings → About Sable → Open app folder**, exit from the tray, then run the installation one-liner from that folder. The original local updater compares just the public version, so it skips this refresh. The refreshed copy reports **v9.9.0 (build 1)** with `.\Sable.cmd version`.
+
+### From PowerShell
+
 **Exit Sable from the tray first.** Closing the popup can leave the app running. Keep a tested backup of your data. In the folder containing Sable.exe, open PowerShell and run:
 
 ```powershell
 .\Sable.cmd update
 ```
 
-For a copy in Documents\Sable, rerunning the installation one-liner also works. Both commands skip an equal or newer version. A successful upgrade launches Sable at the same path. Updating leaves the current and legacy data directories, backup files and installed modules in place. A subsequent app launch uses the usual vault rules. When both folders exist, Sable gives `SableLatch-data` priority over `Sable-data`.
+The installation one-liner checks Documents\Sable, LocalAppData\Sable, the current directory, running copies and Sable's Windows startup entry. It upgrades a single detected copy in place, skips an equal or newer build and stops if it finds several. If it finds none, it installs in Documents\Sable. It cannot discover every closed portable copy. Open PowerShell in the intended folder or use the explicit folder command below.
+
+Updating preserves the current and legacy data directories, backup files and installed modules. When both data folders exist, Sable gives `SableLatch-data` priority over `Sable-data`.
 
 ### Earlier portable copies and custom locations
 
-For a version before 9.9.0, open PowerShell **in its existing application folder** and run this command to upgrade that copy in place.
+To select one specific copy, exit Sable and open PowerShell **in its existing application folder**. Run this command to upgrade that copy in place.
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1))) -InstallDir $PWD.Path -SableAction update
@@ -36,7 +44,7 @@ For a new installation in a different folder, supply an empty folder or a new pa
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1))) -InstallDir "$env:LOCALAPPDATA\Sable"
 ```
 
-Append `-NoLaunch` to either custom command to skip Explorer and startup. For custom `--data-dir` setups, use that option and reopen Sable with your usual shortcut so it selects the intended vault. If a copy was originally installed elsewhere, the default one-liner creates a separate installation in Documents. It never searches your drives for vaults.
+Append `-NoLaunch` to either custom command to skip Explorer and startup. For custom `--data-dir` setups, use that option and reopen Sable with your usual shortcut so it selects the intended vault. Subsequent in-app updates preserve this path.
 
 ## Commands
 

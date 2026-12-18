@@ -2,6 +2,8 @@
 
 ## 9.9.0
 
+- **Build 1 refresh.** Check for updates in About Sable, then install and restart from the same button. The one-liner now detects additional portable locations and distinguishes builds with the same public version. Run it once from the original application folder after exiting Sable to get this refresh.
+
 - Install the standalone Windows x64 build from GitHub with [one PowerShell command](docs/INSTALL.md). A new installation opens Documents\Sable and starts the app.
 - Run `.\Sable.cmd version`, `check` or `update` from the portable folder. The updater verifies the GitHub ZIP size, SHA-256 digest and executable version before replacing application files.
 - Turn optional daily tray notifications on with `.\Sable.cmd notify-on` and restart Sable. The default is off. Updates require a user command.

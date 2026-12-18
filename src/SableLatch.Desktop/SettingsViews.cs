@@ -184,6 +184,7 @@ public partial class MainWindow
     {
         var stack = Form("Sable.", "A little space. Only yours.", "about", parent: ShowSettings);
         stack.Children.Add(Text("Version " + typeof(App).Assembly.GetName().Version!.ToString(3) + " · Preview", 11, true));
+        stack.Children.Add(CreateUpdateButton());
         stack.Children.Add(Text("Portable for Windows 10 and 11 (64-bit). Built with native Windows UI, without a browser engine or background network service."));
         stack.Children.Add(Text("Local encryption: AES-256-GCM\nPassword protection: Argon2id\nDevice protection: Windows DPAPI\nNew backup keys: ML-KEM-1024", 12, true));
         stack.Children.Add(Text("This first build has automated checks, but has not received an independent security audit. An unlocked or compromised computer can expose displayed and copied data.", 11, true));

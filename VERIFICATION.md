@@ -2,6 +2,8 @@
 
 ## 9.9.0 standalone delivery
 
+The build 1 refresh passed 40 Windows module checks including the same-version comparison. Installer rehearsals upgraded the original 9.9.0 ZIP using synthetic data on Windows PowerShell 5.1 and PowerShell 7. A separate test exercised the About updater's process handoff with a local package, simulated host exit and an isolated custom data folder. The replacement process acquired the lease on that same folder.
+
 - 403 core checks passed with disposable data and simulated device protectors. 39 Windows module checks passed in a normal Windows session, including three release-notification selection checks.
 - The offline installer suite ran on Windows PowerShell 5.1 and PowerShell 7 with a real 9.8.1 ZIP, staged 9.9.0 binaries and mocked GitHub and launch calls. It covered the first-run folder and launch requests, version checks, opt-in state, preservation of synthetic current and legacy data, repeat installs, invalid packages and restoration after a locked DLL.
 - The suite verifies file preservation independently of the vault cryptography tests. Real notification delivery depends on Windows settings. The existing WPF panel and vault format are shared with 9.8.1.

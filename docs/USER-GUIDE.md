@@ -177,7 +177,7 @@ New encrypted exports and newly set vault or backup passwords use the 128 MiB Ar
 
 ## Updating or moving
 
-For 9.9.0 and later, exit from the tray and run `.\Sable.cmd update` in the application folder. See [Install and update](INSTALL.md) for older copies, custom directories, notification settings and manual recovery.
+Open **Settings → About Sable → Check for updates**. If available, press the update button again to install and restart. For the original 9.9.0 build, [use the one-liner once](INSTALL.md#update-an-existing-copy) to get this button. You can also exit from the tray and run `.\Sable.cmd update` for future versions.
 
 Quit the old app, extract the new version separately and copy the **complete** data folder beside `Sable.exe`, including attachments. Fresh installs use `Sable-data`; existing `SableLatch-data` is detected and takes precedence if both names exist. Keep the original as a rollback copy. On the same Windows environment, open normally. On another environment, use the recovery key or restore a backup with both credentials.
 

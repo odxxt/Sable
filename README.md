@@ -12,7 +12,7 @@ irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1 | iex
 
 This runs the [GitHub script](install.ps1) as your Windows user. It installs the latest standalone release in **Documents\Sable**, opens the folder and launches Sable. If Documents syncs to the cloud, see [custom locations](docs/INSTALL.md#earlier-portable-copies-and-custom-locations).
 
-**Updating?** Keep a tested backup and exit Sable from the tray. From the application folder, run `.\Sable.cmd update`. For an older copy elsewhere, [upgrade in its existing folder](docs/INSTALL.md#earlier-portable-copies-and-custom-locations). The first save on 9.8.1 or later migrates older vaults. Keep a compatible backup.
+**Updating?** Use **Settings → About Sable → Check for updates**, then select **Update to v… and restart** if offered. For the original 9.9.0 build or earlier, exit Sable from the tray and run the one-liner above from the folder containing `Sable.exe` to get the button. [Multiple copies or a custom vault?](docs/INSTALL.md#earlier-portable-copies-and-custom-locations) Keep a tested backup. The first save on 9.8.1 or later migrates older vaults.
 
 <p align="center">
   <img src="docs/images/grid.png" width="300" alt="Sable's two-column grid with folders and saved entries">

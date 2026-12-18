@@ -27,6 +27,8 @@ If the remote has advanced, integrate and verify its changes before pushing. Use
 
 ## Build and publish an app download
 
+For a same-version refresh, set the fourth Windows FileVersion component and give the Windows ZIP a matching GitHub asset label such as `Sable build 1`. Unlabelled releases use revision zero. The package tag and filenames retain three version components. The 9.9.0 build 1 refresh was explicitly requested under the existing release. Keep its replacement source and checksums linked to the exact build commit in the release notes.
+
 1. Set the executable version and release notes consistently. Review README, user/security/architecture/module guides and verification evidence for the same behavior.
 2. On Windows with .NET 10 SDK, run `.\build.ps1 -Portable`. This runs core and native module checks and publishes to `artifacts/Sable-portable`. Record environment-dependent failures accurately; do not substitute historical passing counts for the current build.
 3. Exercise the relevant Debug UI fixture with fictional data in a **fresh disposable directory**, never a real vault. For current starter/window-mode checks use `--preview --preview-starters --data-dir <fresh-directory>`. Test hooks are excluded from Release. Record manual Windows/DPI/remote-session gaps in VERIFICATION.md.

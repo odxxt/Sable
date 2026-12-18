@@ -13,6 +13,7 @@ $target = Join-Path $testRoot 'Existing copy'
 $fresh = Join-Path $testRoot 'Sable'
 $launches = [Collections.Generic.List[string]]::new()
 $asset = [pscustomobject]@{
+    label = 'Sable build 1'
     name = [IO.Path]::GetFileName($packagePath)
     digest = 'sha256:' + (Get-FileHash -LiteralPath $packagePath).Hash
     size = [IO.FileInfo]::new($packagePath).Length
@@ -78,14 +79,24 @@ try {
     foreach ($name in $canaries) {
         Assert-Installer ([IO.File]::ReadAllText((Join-Path $target $name)) -ceq "preserve $name") "preserved $name"
     }
-    Assert-Installer ((& $installer -InstallDir $target -SableAction version) -eq "Sable $tag") 'version after update'
+    Assert-Installer ((& $installer -InstallDir $target -SableAction version) -eq "Sable $tag (build 1)") 'version after update'
     $same = & $installer -InstallDir $target
     Assert-Installer ($same -match 'already up to date' -and !$launches.Count) 'repeat installation is a no-op'
     # Exercise the pasted one-liner in an isolated scope using a disposable Documents location.
     $text = [IO.File]::ReadAllText($installer).Replace("[Environment]::GetFolderPath('MyDocuments')", '$testRoot')
+    $text = $text.Replace("[Environment]::GetFolderPath('LocalApplicationData')", '$testRoot')
+    function Get-Process { param($Name,$ErrorAction) }
+    function Get-ItemProperty { param($LiteralPath,$Name,$ErrorAction) }
     & { $text | Invoke-Expression }
     Assert-Installer (($launches -join ',') -eq 'explorer.exe,Sable.exe') 'first install opens Explorer and Sable exactly once'
     Assert-Installer (![IO.File]::Exists("$fresh\update-notifications.enabled")) 'notifications default to off'
+    Push-Location $target
+    try {
+        Assert-Rejection { & { $text | Invoke-Expression } } 'multiple Sable folders'
+        $other = $text.Replace('$testRoot', '(Join-Path $testRoot "other")')
+        $detected = & { $other | Invoke-Expression }
+        Assert-Installer ($detected -match 'already up to date' -and $detected -match [regex]::Escape($target)) "detect portable copy in current folder ($detected)"
+    } finally { Pop-Location }
     & $installer -InstallDir $fresh -SableAction notify-on
     Assert-Installer ([IO.File]::Exists("$fresh\update-notifications.enabled")) 'opt in'
     & $installer -InstallDir $fresh -SableAction notify-off

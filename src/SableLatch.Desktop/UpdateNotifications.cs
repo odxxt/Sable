@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 using System.Windows.Forms;
 
@@ -9,32 +10,36 @@ internal static class UpdateNotifications
     private const string Latest = "https://api.github.com/repos/odxxt/Sable/releases/latest";
     private static bool Enabled => File.Exists(Path.Combine(AppContext.BaseDirectory, "update-notifications.enabled"));
 
-    // Called once when the existing tray icon becomes available. Only the
-    // explicit shell update command downloads a package or installs anything.
-    internal static async Task RunAsync(NotifyIcon tray, CancellationToken stop)
+    internal sealed record Release(string Tag, Version Build, string Hash);
+    internal static Version Installed => Version.Parse(typeof(App).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version);
+
+    internal static async Task<Release?> CheckAsync(CancellationToken stop)
     {
-        if (!Enabled) return;
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(15),
             MaxResponseContentBufferSize = 512 * 1024
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Sable-Update-Check");
-        var current = typeof(App).Assembly.GetName().Version!;
+        var latest = ReadRelease(await client.GetByteArrayAsync(Latest, stop));
+        return latest.Build > Installed ? latest : null;
+    }
+
+    internal static async Task RunAsync(NotifyIcon tray, CancellationToken stop)
+    {
         while (Enabled && !stop.IsCancellationRequested)
         {
             try
             {
                 if (ReserveDailyCheck())
                 {
-                    var json = await client.GetByteArrayAsync(Latest, stop);
-                    var newer = NewerRelease(json, current);
+                    var newer = await CheckAsync(stop);
                     if (newer != null && !stop.IsCancellationRequested && Enabled)
-                        tray.ShowBalloonTip(8000, $"Sable {newer} is available",
-                            @"Exit Sable, then run .\Sable.cmd update in its folder.", ToolTipIcon.Info);
+                        tray.ShowBalloonTip(8000, $"Sable {newer.Tag} is available",
+                            "Open Settings > About Sable to check for updates.", ToolTipIcon.Info);
                 }
             }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or UnauthorizedAccessException
+            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException
                 or OperationCanceledException or JsonException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
                 // A failed check must never interrupt vault access.
@@ -62,7 +67,7 @@ internal static class UpdateNotifications
         return true;
     }
 
-    internal static string? NewerRelease(byte[] json, Version current)
+    internal static Release ReadRelease(byte[] json)
     {
         using var document = JsonDocument.Parse(json);
         var release = document.RootElement;
@@ -70,16 +75,28 @@ internal static class UpdateNotifications
             || !release.TryGetProperty("prerelease", out var preview) || preview.ValueKind != JsonValueKind.False
             || !release.TryGetProperty("tag_name", out var name) || name.GetString() is not { Length: > 1 } tag
             || tag[0] != 'v' || !Version.TryParse(tag.AsSpan(1), out var version)
-            || version.Build < 0 || version.Revision >= 0 || tag != "v" + version || version <= current
+            || version.Build < 0 || version.Revision >= 0 || tag != "v" + version
             || !release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
-            return null;
+            throw new InvalidDataException("Invalid stable release.");
+        Release? result = null;
         foreach (var asset in assets.EnumerateArray())
         {
-            if (asset.TryGetProperty("name", out var file) && file.GetString() == $"Sable-{tag}-win-x64.zip"
-                && asset.TryGetProperty("digest", out var digest) && digest.GetString() is { Length: 71 } hash
-                && hash.StartsWith("sha256:", StringComparison.Ordinal) && hash[7..].All(Uri.IsHexDigit))
-                return tag;
+            if (!asset.TryGetProperty("name", out var file) || file.GetString() != $"Sable-{tag}-win-x64.zip") continue;
+            if (result != null || !asset.TryGetProperty("digest", out var digest) || digest.GetString() is not { Length: 71 } hash
+                || !hash.StartsWith("sha256:", StringComparison.Ordinal) || !hash[7..].All(Uri.IsHexDigit)
+                || !asset.TryGetProperty("size", out var size) || !size.TryGetInt64(out var bytes) || bytes is <= 0 or > 268435456)
+                throw new InvalidDataException("Invalid Windows package.");
+            var build = 0;
+            const string prefix = "Sable build ";
+            if (asset.TryGetProperty("label", out var label) && label.GetString() is string text
+                && text.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                var number = text[prefix.Length..];
+                if (number.Length is < 1 or > 5 || !number.All(char.IsAsciiDigit) || !int.TryParse(number, out build))
+                    throw new InvalidDataException("Invalid build number.");
+            }
+            result = new Release(tag, new Version(version.Major, version.Minor, version.Build, build), hash[7..]);
         }
-        return null;
+        return result ?? throw new InvalidDataException("Missing Windows package.");
     }
 }
