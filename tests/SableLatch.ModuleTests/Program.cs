@@ -27,6 +27,19 @@ try
 {
 var checks = new List<string>();
 void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); checks.Add("PASS: " + name); Console.WriteLine(checks[^1]); }
+byte[] ReleaseFixture(string version, bool preview = false, string platform = "win-x64") =>
+    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        draft = false, prerelease = preview, tag_name = "v" + version,
+        assets = new[] { new { name = $"Sable-v{version}-{platform}.zip", digest = "sha256:" + new string('a', 64) } }
+    });
+var installedVersion = new Version(9, 9, 0, 0);
+Check(UpdateNotifications.NewerRelease(ReleaseFixture("9.10.0"), installedVersion) == "v9.10.0", "A newer stable Windows release qualifies for a notification");
+Check(UpdateNotifications.NewerRelease(ReleaseFixture("9.9.0"), installedVersion) is null &&
+    UpdateNotifications.NewerRelease(ReleaseFixture("9.8.1"), installedVersion) is null, "Current and older releases stay quiet");
+Check(UpdateNotifications.NewerRelease(ReleaseFixture("10.0.0", true), installedVersion) is null &&
+    UpdateNotifications.NewerRelease(ReleaseFixture("10.0.0", platform: "source"), installedVersion) is null &&
+    UpdateNotifications.NewerRelease(ReleaseFixture("10.0.0-beta"), installedVersion) is null, "Preview, incomplete and invalid releases stay quiet");
 Process Start(params string[] arguments)
 {
     var executable = Environment.ProcessPath!;

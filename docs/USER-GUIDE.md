@@ -1,8 +1,10 @@
-# Sable user guide — 9.8.0 preview
+# Sable user guide — 9.9.0 preview
 
 Sable keeps secrets, logins, useful commands and server connections in a compact Windows tray app. Everything saved in the vault is encrypted, including shortcuts, descriptions and folder names. It needs no online account.
 
 ## First run
+
+Use the [PowerShell one-liner](INSTALL.md) to install and launch Sable automatically, or follow the manual ZIP steps below.
 
 Extract the **entire portable ZIP** to a writable folder and open `Sable.exe`. The runtime is included; keep all accompanying files together. The welcome page offers **Create your vault** and **Restore from backup**. Encrypted import is available in Settings after opening a vault.
 
@@ -175,6 +177,8 @@ New encrypted exports and newly set vault or backup passwords use the 128 MiB Ar
 
 ## Updating or moving
 
+For 9.9.0 and later, exit from the tray and run `.\Sable.cmd update` in the application folder. See [Install and update](INSTALL.md) for older copies, custom directories, notification settings and manual recovery.
+
 Quit the old app, extract the new version separately and copy the **complete** data folder beside `Sable.exe`, including attachments. Fresh installs use `Sable-data`; existing `SableLatch-data` is detected and takes precedence if both names exist. Keep the original as a rollback copy. On the same Windows environment, open normally. On another environment, use the recovery key or restore a backup with both credentials.
 
 A custom data location uses `Sable.exe --data-dir "C:\path\to\vault"`. Do not run two versions against one vault or alternate old versions after saving newer fields. Existing Text entries become Secrets after authenticated loading, preserving values, formatting, IDs and dates; changes persist on the next save. Legacy namespaces and crypto identifiers intentionally remain compatible.
@@ -183,7 +187,7 @@ A custom data location uses `Sable.exe --data-dir "C:\path\to\vault"`. Do not ru
 
 This is an unaudited preview for Windows 10/11 x64. A full Windows/DPI/capture compatibility matrix remains outstanding. Argon2id uses 64 or 128 MiB of work memory during derivation. In the development build, the unlocked browsing index holds labels and sealed records. Bulk transfers use additional temporary memory. Attachment limit is 64 MiB each. Metadata and archive limits are 256 MiB. Long entry lists are virtualized.
 
-Executable third-party plugins, screenshot capture UI, SSH-key authentication, a rich-text composing editor, browser autofill, installer mode, auto-updates, application code signing and additional languages are not shipped. Theme presets are data-only. Window position and shortcut metadata are unencrypted `window.json` / `host.json`; they contain no vault values.
+Executable third-party plugins, screenshot capture UI, SSH-key authentication, a rich-text composing editor, browser autofill, unattended updates, application code signing and additional languages are not shipped. Theme presets are data-only. Unencrypted `window.json` and `host.json` contain window position and shortcut metadata. The optional update checker uses a local timestamp and sends a public GitHub metadata request.
 
 Build with a .NET 10 SDK on Windows:
 

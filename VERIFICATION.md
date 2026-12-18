@@ -1,5 +1,11 @@
 # Verification
 
+## 9.9.0 standalone delivery
+
+- 403 core checks passed with disposable data and simulated device protectors. 39 Windows module checks passed in a normal Windows session, including three release-notification selection checks.
+- The offline installer suite ran on Windows PowerShell 5.1 and PowerShell 7 with a real 9.8.1 ZIP, staged 9.9.0 binaries and mocked GitHub and launch calls. It covered the first-run folder and launch requests, version checks, opt-in state, preservation of synthetic current and legacy data, repeat installs, invalid packages and restoration after a locked DLL.
+- The suite verifies file preservation independently of the vault cryptography tests. Real notification delivery depends on Windows settings. The existing WPF panel and vault format are shared with 9.8.1.
+
 ## Unreleased vault hardening
 
 - **403 core checks passed** on .NET 10.0.15 using synthetic vaults. A deliberately invalid second entry stayed sealed during password unlock, PIN unlock, browsing, reading another entry and saving a preference. Accessing that record failed authentication. Full restore rejected it before destination writes. Tests also covered revoked references, migration of a real legacy-format text entry with fictional contents, and the full-password requirement for bulk exports. Device separation uses simulated protectors.

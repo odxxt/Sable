@@ -1,5 +1,12 @@
 # Changelog
 
+## 9.9.0
+
+- Install the standalone Windows x64 build from GitHub with [one PowerShell command](docs/INSTALL.md). A new installation opens Documents\Sable and starts the app.
+- Run `.\Sable.cmd version`, `check` or `update` from the portable folder. The updater verifies the GitHub ZIP size, SHA-256 digest and executable version before replacing application files.
+- Turn optional daily tray notifications on with `.\Sable.cmd notify-on` and restart Sable. The default is off. Updates require a user command.
+- Existing vault, attachment, module and settings formats carry over from 9.8.1.
+
 ## 9.8.1
 
 - Keep private entry fields in independently authenticated records. Password and PIN unlock open the browsing index. A full export now checks the current vault password before reading entries.

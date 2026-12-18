@@ -1,11 +1,12 @@
 # Sable documentation
 
-These guides describe the **9.8.0 preview**. Download the portable app from the [release page](https://github.com/odxxt/Sable/releases/tag/v9.8.0).
+These guides describe the **9.9.0 preview**. Download the portable app from the [release page](https://github.com/odxxt/Sable/releases/latest).
 
 ## Using Sable
 
 | Guide | What you will find |
 | --- | --- |
+| [Install and update](INSTALL.md) | PowerShell one-liner, portable upgrades, version checks and optional tray alerts |
 | [User guide](USER-GUIDE.md) | First run, shortcuts, three window modes, folders, settings and recovery |
 | [Choose a starter](ENTRY-MODEL.md) | Secret/login, Shortcut and installed Connections; behavior diagram and script variables |
 | [Type clipboard](TYPE-CLIPBOARD.md) | Crosshair typing, per-entry timing, locked tray use and limitations |

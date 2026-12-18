@@ -1,5 +1,13 @@
 # Security design and verification limits
 
+## Standalone distribution and updates
+
+The [PowerShell installer](install.ps1) runs with the invoking user's rights. The one-liner trusts the contents of the GitHub main branch at execution time. The release API supplies the stable version, size and SHA-256 digest. A matching hash checks the downloaded bytes against that release. A compromised publishing account could replace both. Application signing is still pending.
+
+The updater stages files outside the application folder and accepts application binaries, fixed presets, notices and update commands. It replaces matching program files and attempts rollback on failure. It never reads vault contents or credentials. Keep a separate tested backup for storage failure or interrupted writes.
+
+The optional notification preference lives beside the program. Enabling it allows a daily request for public release metadata, including while the vault is locked. GitHub receives standard connection information such as the IP address and a generic Sable user agent. The check sends no vault contents, paths or device identifiers and never installs a release. [Details](docs/INSTALL.md)
+
 This document describes the implemented preview, not a certification or security guarantee.
 
 ## Public source and copied files

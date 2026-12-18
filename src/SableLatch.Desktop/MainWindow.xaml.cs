@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly SessionPolicy session = new();
     private readonly DispatcherTimer heartbeat = new() { Interval = TimeSpan.FromSeconds(1) };
     private Forms.NotifyIcon? tray;
+    private readonly CancellationTokenSource updateChecks = new();
     private IntPtr handle;
     private bool quitting, busy, holdForPassword;
     private bool clearingEditors;
@@ -117,6 +118,7 @@ public partial class MainWindow : Window
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(ExitApp));
             tray.ContextMenuStrip = menu;
+            _ = UpdateNotifications.RunAsync(tray, updateChecks.Token);
         }
     }
     private IntPtr WindowMessage(IntPtr hwnd, int msg, IntPtr wp, IntPtr lp, ref bool handled)
@@ -356,6 +358,8 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (!quitting) { e.Cancel = true; Hide(); return; }
+        updateChecks.Cancel();
+        updateChecks.Dispose();
         typing?.Cancel();
         Audit(AuditEvent.Exited); heartbeat.Stop(); quickUnlock?.Dispose(); clipboard.Dispose(); vault.Dispose(); tray?.Dispose();
         RemoveClipboardFormatListener(handle); Native.UnregisterHotKey(handle, 71); Native.WTSUnRegisterSessionNotification(handle);
