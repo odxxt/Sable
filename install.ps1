@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1 or PowerShell 7 on Windows x64.
+# Windows PowerShell 5.1 or PowerShell 7 on Windows x64.
 # Run directly, or pipe this script from the official GitHub repository to iex.
 param(
     [ValidateSet('install', 'update', 'check', 'version', 'notify-on', 'notify-off', 'about-update', 'finish-update')]
@@ -70,7 +70,7 @@ param(
             Write-Host $Message
         } elseif ($Total -gt 0) {
             $percent = [int][Math]::Floor(100 * $Received / $Total)
-            $status = '{0:N1} / {1:N1} MiB · {2:N1} MiB/s' -f ($Received / 1MB), ($Total / 1MB), ($Speed / 1MB)
+            $status = '{0:N1} / {1:N1} MiB - {2:N1} MiB/s' -f ($Received / 1MB), ($Total / 1MB), ($Speed / 1MB)
             Write-Progress -Id 991 -Activity $Message -Status $status -PercentComplete $percent
         }
     }
@@ -83,7 +83,7 @@ param(
         $received = 0L
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $last = 0L
-        $message = "Downloading Sable v$($Release.Version.ToString(3)) · Windows x64"
+        $message = "Downloading Sable v$($Release.Version.ToString(3)) - Windows x64"
         Write-SableStatus $message
         try {
             $headers = $client.GetAsync($Release.Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $timeout.Token)
