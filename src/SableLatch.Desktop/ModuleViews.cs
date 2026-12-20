@@ -18,6 +18,7 @@ public partial class MainWindow
         installedModules = modules.Load(out rejectedModules);
         foreach (var package in installedModules)
         {
+            if (package.Manifest.Handler == "downloads") continue;
             var provider = new DeclarativeProvider(package); content.Register(provider);
             extensions.RegisterEditor(new FieldEditorFactory(provider.Descriptor.Id, (item, save, _) => package.Manifest.Handler switch
             {
@@ -49,18 +50,20 @@ public partial class MainWindow
             row.Content = body; row.HorizontalContentAlignment = HorizontalAlignment.Stretch; row.Padding = new Thickness(10, 12, 10, 12); row.Margin = new Thickness(0, 3, 0, 3); row.Background = (Brush)FindResource("ControlSurface");
             System.Windows.Automation.AutomationProperties.SetName(row, package.Manifest.Name + " installed"); stack.Children.Add(row);
         }
-        if (installedModules.Count > 0)
+        var entryModules = installedModules.Where(p => p.Manifest.Handler != "downloads").ToArray();
+        if (entryModules.Length > 0)
         {
             stack.Children.Add(Text("Installed", 11, true));
-            foreach (var module in installedModules) ModuleRow(module);
+            foreach (var module in entryModules) ModuleRow(module);
         }
+        AddDownloadsModule(stack);
         var sources = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 10, 0, 8) };
         sources.Children.Add(Button("GitHub catalog", ShowModuleCatalog)); sources.Children.Add(Button("Install from ZIP…", PickModule)); stack.Children.Add(sources);
         var defaults = new StackPanel(); defaults.Children.Add(Text("Choose which standard templates appear in New entry.", 11, true));
         var choices = content.All.Where(p => p is not DeclarativeProvider).ToDictionary(p => p.Descriptor.Id, p => Check(defaults, TemplateName(p), !vault.Document!.Settings.DisabledModules.Contains(p.Descriptor.Id)));
         defaults.Children.Add(Button("Save entry types", () =>
         {
-            if (choices.Values.All(c => c.IsChecked != true) && installedModules.All(p => vault.Document!.Settings.DisabledModules.Contains(p.Manifest.ContentType))) { ShowError("Keep at least one entry type enabled."); return; }
+            if (choices.Values.All(c => c.IsChecked != true) && entryModules.All(p => vault.Document!.Settings.DisabledModules.Contains(p.Manifest.ContentType))) { ShowError("Keep at least one entry type enabled."); return; }
             if (Change(d => { foreach (var pair in choices) { d.Settings.DisabledModules.Remove(pair.Key); if (pair.Value.IsChecked != true) d.Settings.DisabledModules.Add(pair.Key); } })) ShowModules();
         }));
         stack.Children.Add(GroupedOptions("Default entry types", defaults));
@@ -119,6 +122,11 @@ public partial class MainWindow
     private void ReviewModule(ModulePackage package)
     {
         if (!vault.IsUnlocked) return;
+        if (package.Manifest.Handler == "downloads")
+        {
+            ReviewDownloadsEnable(package);
+            return;
+        }
         var current = installedModules.FirstOrDefault(p => p.Manifest.Id == package.Manifest.Id);
         if (current is not null && (current.Fingerprint == package.Fingerprint || Version.Parse(current.Manifest.Version) > Version.Parse(package.Manifest.Version)))
         {

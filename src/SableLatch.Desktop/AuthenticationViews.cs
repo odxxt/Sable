@@ -39,6 +39,7 @@ public partial class MainWindow
         if (tray is not null) tray.Text = "Sable";
         var s = vault.Document!.Settings;
         ApplyTheme(s.Theme);
+        SyncDownloadsSession();
         if (fullPassword)
         {
             RefreshQuickUnlock();

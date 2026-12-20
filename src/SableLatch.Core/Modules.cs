@@ -29,8 +29,8 @@ public sealed class ModuleManifest
         if (!System.Version.TryParse(Version, out var v) || v.Major < 1 || Version.Length > 30) throw new InvalidDataException("Use a module version such as 1.0.0.");
         if (Name.Length is < 1 or > 48 || Author.Length is < 1 or > 80 || Description.Length > 500 || new[] { Name, Author, Description }.Any(s => s.Any(c => char.IsControl(c) && c != '\n')))
             throw new InvalidDataException("Invalid module name, author or description.");
-        if (Icon is not ("note" or "terminal" or "mail" or "lock" or "desktop" or "keyboard" or "network") || Handler is not ("fields" or "putty" or "rdp" or "type" or "network-profile")) throw new InvalidDataException("Unsupported module icon or action handler.");
-        if (Category is not ("auto" or "connection" or "extras") || Handler is "putty" or "rdp" && EffectiveCategory != "connection" || Handler is "type" or "network-profile" && EffectiveCategory != "extras") throw new InvalidDataException("Invalid module category for this host capability.");
+        if (Icon is not ("note" or "terminal" or "mail" or "lock" or "desktop" or "keyboard" or "network") || Handler is not ("fields" or "putty" or "rdp" or "type" or "network-profile" or "downloads")) throw new InvalidDataException("Unsupported module icon or action handler.");
+        if (Category is not ("auto" or "connection" or "extras") || Handler is "putty" or "rdp" && EffectiveCategory != "connection" || Handler is "type" or "network-profile" or "downloads" && EffectiveCategory != "extras") throw new InvalidDataException("Invalid module category for this host capability.");
         if (Fields.Count > 16 || Actions.Count > 6 || Fields.Select(f => f.Key).Distinct().Count() != Fields.Count || Actions.Select(a => a.Id).Distinct().Count() != Actions.Count || Actions.Select(a => a.Label).Distinct().Count() != Actions.Count)
             throw new InvalidDataException("Too many or duplicate module fields/actions.");
         if (Handler != "fields" && (Fields.Count != 0 || Actions.Count != 0)) throw new InvalidDataException("This capability uses a protected host-owned editor and action.");
@@ -91,6 +91,8 @@ public static class ModulePackages
         if (files.ContainsKey("module.sig") && !official) throw new InvalidDataException("This module's official signature cannot be verified.");
         if (manifest.Handler == "network-profile" && (!official || manifest.Id != "sable.network-profile"))
             throw new InvalidDataException("Changing network settings requires the verified Sable Network Profile module.");
+        if (manifest.Handler == "downloads" && (!official || manifest.Id != "sable.downloads"))
+            throw new InvalidDataException("The Downloads host capability requires the verified Sable Downloads module.");
         if ((manifest.Id.StartsWith("sable.", StringComparison.Ordinal) || manifest.Id.StartsWith("sablelatch.", StringComparison.Ordinal)) && !official) throw new InvalidDataException("The Sable namespace is reserved for verified official modules.");
         return new(manifest, archive.ToArray(), Convert.ToHexString(SHA256.HashData(manifestBytes)), official);
     }

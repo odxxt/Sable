@@ -424,6 +424,7 @@ Check(moduleConsent.Contains(moduleDigest), "Don't ask again stores device-prote
 Check(!new ModuleApprovals(moduleConsentDirectory, otherDevice).Contains(moduleDigest), "Moving module approval to another device requires review again");
 moduleConsent.Clear(); Check(!moduleConsent.Contains(moduleDigest), "Reset module permissions revokes remembered approval");
 SecurityRecordTests.Run(TestDir, device, Check, Reject);
+await DownloadChecks.Run(TestDir("downloads"), device, Check);
 var count = results.Count; File.WriteAllLines(Path.Combine(root, "results.txt"), results.Append($"\n{count} checks passed.")); Console.WriteLine($"\n{count} checks passed.");
 
 sealed class TestDevice(byte[] key) : IDeviceProtector

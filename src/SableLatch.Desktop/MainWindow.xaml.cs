@@ -207,6 +207,7 @@ public partial class MainWindow : Window
     private void ForceLock(string reason)
     {
         typing?.Cancel();
+        downloadQueue?.Lock();
         if (session.IsUnlocked) Audit(AuditEvent.Locked);
         epoch++; session.Lock(); ResetLoginCopy(); armedDelete = null;
         heartbeat.Stop();
@@ -351,14 +352,25 @@ public partial class MainWindow : Window
         Native.SetAltTabVisibility(handle, visible);
         if (handle != IntPtr.Zero) CaptureProtection.Protect(handle);
     }
-    private void ExitApp()
+    private async void ExitApp()
     {
         if (busy) { SetStatus("Wait for the current operation before exiting"); return; }
+        if (exitingForDownloads) return;
+        exitingForDownloads = true;
+        try { if (!await PrepareDownloadsForExitAsync()) return; }
+        finally { exitingForDownloads = false; }
+        if (busy)
+        {
+            if (vault.IsUnlocked) SyncDownloadsSession();
+            SetStatus("Wait for the current operation before exiting");
+            return;
+        }
         quitting = true; ForceLock("Locked"); Close(); Application.Current.Shutdown();
     }
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (!quitting) { e.Cancel = true; Hide(); return; }
+        downloadQueue?.Dispose();
         typing?.Cancel();
         Audit(AuditEvent.Exited); heartbeat.Stop(); quickUnlock?.Dispose(); clipboard.Dispose(); vault.Dispose(); tray?.Dispose();
         RemoveClipboardFormatListener(handle); Native.UnregisterHotKey(handle, 71); Native.WTSUnRegisterSessionNotification(handle);

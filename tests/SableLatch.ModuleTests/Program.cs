@@ -51,6 +51,8 @@ Check(Rejected(ReleaseFixture("10.0.0", true)) && Rejected(ReleaseFixture("10.0.
     Rejected(ReleaseFixture("10.0.0-beta")), "Preview, incomplete and invalid releases are rejected");
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", label: "Sable build 1")).Build == new Version(9, 9, 0, 1),
     "Same-version refresh uses the Windows build revision");
+await DownloadQueueChecks.RunAsync(root, Check);
+await DownloadVideoChecks.RunAsync(root, Check);
 Process Start(params string[] arguments)
 {
     var executable = Environment.ProcessPath!;

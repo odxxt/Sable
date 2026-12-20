@@ -38,6 +38,17 @@ internal static class ModuleChecks
         var signed = Zip(("manifest.json", officialJson), ("module.sig", signer.SignData(officialJson, HashAlgorithmName.SHA256)));
         check(ModulePackages.Read(signed, Verify).Official, "Official signature verified using pinned publisher key");
         reject(() => ModulePackages.Read(signed, (_, _) => false), "Untrusted official signature rejected");
+        var downloads = new ModuleManifest { Id = "sable.downloads", Name = "Sable Downloads", Author = "Sable", Handler = "downloads", Category = "extras" };
+        var downloadsJson = Codec.Encode(downloads);
+        reject(() => ModulePackages.Read(Zip(("manifest.json", downloadsJson))), "Unsigned packages cannot activate the Downloads host capability");
+        check(ModulePackages.Read(Zip(("manifest.json", downloadsJson),
+            ("module.sig", signer.SignData(downloadsJson, HashAlgorithmName.SHA256))), Verify).Official,
+            "The verified Sable Downloads descriptor uses the existing official module verifier");
+        downloads.Id = "example.downloads";
+        downloadsJson = Codec.Encode(downloads);
+        reject(() => ModulePackages.Read(Zip(("manifest.json", downloadsJson),
+            ("module.sig", signer.SignData(downloadsJson, HashAlgorithmName.SHA256))), Verify),
+            "A signed package with a different ID cannot request Downloads");
         official.Description = "Tampered";
         reject(() => ModulePackages.Read(Zip(("manifest.json", Codec.Encode(official)), ("module.sig", signer.SignData(officialJson, HashAlgorithmName.SHA256))), Verify), "Tampered official manifest rejected");
         var store = new ModuleStore(Path.Combine(root, "modules-test")); store.Install(package);
