@@ -2,68 +2,92 @@
 
 ## First install
 
-Open PowerShell as your regular Windows user and run this line.
+Open PowerShell as your regular Windows user.
 
 ```powershell
 irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1 | iex
 ```
 
-This downloads and runs the [official installer script](https://github.com/odxxt/Sable/blob/main/install.ps1) as your user. Review the script first if you prefer. You can also download the [portable ZIP](https://github.com/odxxt/Sable/releases/latest), extract the entire folder and run `Sable.exe`.
+The script shows download and verification progress. It installs the current release in your Windows Documents folder, opens the new app folder in Explorer and starts Sable. For v9.9.1 the default folder is **Sable v9.9.1** inside Documents. Keep the portable runtime files together. [Official installer source](https://github.com/odxxt/Sable/blob/main/install.ps1)
 
-The script uses your Windows Documents folder, creates **Sable** inside it, opens that folder in Explorer and starts Sable. Keep its runtime files together. Sable stores a portable vault beside the executable by default. If Windows redirects Documents into OneDrive or a managed location, that storage may sync. Choose a local folder before installation if appropriate.
+Sable's default data folder sits beside the executable. If Windows redirects Documents to OneDrive or another managed location, use a local destination if you want to keep vault files off that sync service.
+
+For manual installation, extract the entire Windows x64 ZIP to a writable folder and run `Sable.exe`. [Latest release](https://github.com/odxxt/Sable/releases/latest)
 
 ## Update an existing copy
 
-In **Settings → About Sable**, choose **Check for updates**. This manual check works even with daily notifications off. When a release is available, press **Update to v… and restart**. Stay on the page while Sable verifies the package. It closes the vault, updates this copy and reopens with the same data folder. Unlock with your full password.
+1. Open **Settings → About Sable** and select **Check for updates** above **Open app folder**.
+2. If Sable finds a new version, choose **Update to v… and restart**. About shows the transfer and verification stages. Stay on that page until Sable restarts.
+3. Unlock with your full password. Check that Sable is opening your intended vault.
 
-**Getting the button on the first 9.9.0 build.** Open **Settings → About Sable → Open app folder**, exit from the tray, then run the installation one-liner from that folder. The original local updater compares just the public version, so it skips this refresh. The refreshed copy reports **v9.9.0 (build 1)** with `.\Sable.cmd version`.
+When the public version changes, the updater renames your existing dedicated app folder in the same parent directory. For example, `D:\Tools\Sable v9.9.1` can become `D:\Tools\Sable v9.9.2`. The move keeps both portable data directories, their contents and unrelated files in that app folder. When both portable data folders exist, Sable uses `SableLatch-data` before `Sable-data`. In-app updates keep the active data path, rebasing it if it sits inside the folder being moved.
+
+The updater retargets shortcuts for this copy on your Windows Desktop, Start menu and Startup folder, and the matching Sable Windows startup entry. Taskbar pins, custom launchers and other references may need a manual update.
+If a vault backup rule points to an absolute path inside the old app folder, update its destination in Settings after the move.
+
+### Updating from v9.9.0 or earlier
+
+Use the current GitHub script to get download progress and the folder rename on the first upgrade. Open your existing app folder from About Sable to find its path. Exit from the tray, then start PowerShell in the parent folder and select the exact app folder with the command below.
+
+The old v9.9.0 updater can install v9.9.1 in the existing folder. When this happens, open **Settings → About Sable → Rename folder to Sable v9.9.1** after unlocking to finish the folder move. This step reuses the installed app files.
 
 ### From PowerShell
 
-**Exit Sable from the tray first.** Closing the popup can leave the app running. Keep a tested backup of your data. In the folder containing Sable.exe, open PowerShell and run:
+Exit Sable from its tray icon and keep a tested backup. If a terminal or other application is holding the app folder open, close it or work from the parent directory.
+
+The one-liner finds existing versioned and legacy copies in the usual Documents and Local AppData folders, as well as the current folder, running copies, a remembered location and the Sable startup entry. It skips equal or newer builds and asks you to choose a folder if it finds several copies. A closed portable copy in a custom location can require an explicit path.
+
+Use the following from the parent folder and substitute the name of your existing app folder for `.\Sable`.
 
 ```powershell
-.\Sable.cmd update
+$installer = [scriptblock]::Create((irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1))
+& $installer -InstallDir '.\Sable' -SableAction update
 ```
 
-The installation one-liner checks Documents\Sable, LocalAppData\Sable, the current directory, running copies and Sable's Windows startup entry. It upgrades a single detected copy in place, skips an equal or newer build and stops if it finds several. If it finds none, it installs in Documents\Sable. It cannot discover every closed portable copy. Open PowerShell in the intended folder or use the explicit folder command below.
+For v9.9.1 and later you can also run the bundled updater from the parent directory, using the existing folder name.
 
-Updating preserves the current and legacy data directories, backup files and installed modules. When both data folders exist, Sable gives `SableLatch-data` priority over `Sable-data`.
+```powershell
+& '.\Sable v9.9.1\Sable.cmd' update
+```
 
 ### Earlier portable copies and custom locations
 
-To select one specific copy, exit Sable and open PowerShell **in its existing application folder**. Run this command to upgrade that copy in place.
+If a shortcut starts Sable with a custom `--data-dir`, use About Sable to preserve that choice automatically. For the PowerShell installer, pass the data folder with `-DataDir` or use `-NoLaunch` and reopen Sable with your usual shortcut after checking its target and data arguments. An external data folder stays at the same path.
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1))) -InstallDir $PWD.Path -SableAction update
+& $installer -InstallDir 'D:\Tools\Sable' -SableAction update -DataDir 'D:\Vaults\Work'
 ```
 
-For a new installation in a different folder, supply an empty folder or a new path.
+To make a new installation at an explicit path, choose an empty folder or a path that does not exist.
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1))) -InstallDir "$env:LOCALAPPDATA\Sable"
+& $installer -InstallDir "$env:LOCALAPPDATA\Sable v9.9.1"
 ```
 
-Append `-NoLaunch` to either custom command to skip Explorer and startup. For custom `--data-dir` setups, use that option and reopen Sable with your usual shortcut so it selects the intended vault. Subsequent in-app updates preserve this path.
+Use `-NoLaunch` to skip Explorer and app launch.
 
-## Commands
+## Automatic checks and commands
 
-Use these from the application folder. The standalone ZIP includes the command file and PowerShell script. They require no PATH changes.
+Automatic checks are on by default in v9.9.1, including for upgrades. Sable checks GitHub at most once per day after you unlock with your full password. If a new build is available, **Review update** opens About Sable. **Later** dismisses the prompt. Installing still requires you to select the update button. Turn off **Check daily after full unlock** in About Sable to use manual checks only.
+
+Run these commands against your installed copy. The ZIP includes both supporting files and requires no PATH changes.
 
 | Command | Effect |
 | --- | --- |
-| `.\Sable.cmd version` | Show the local version offline. |
-| `.\Sable.cmd check` | Compare it with GitHub’s latest stable release. |
-| `.\Sable.cmd update` | Download a newer stable Windows x64 build, verify it, update the application and launch it. |
-| `.\Sable.cmd notify-on` | Enable a daily GitHub check starting with the next app launch. |
-| `.\Sable.cmd notify-off` | Disable future notification checks. |
+| `Sable.cmd version` | Show the installed version offline. |
+| `Sable.cmd check` | Compare the installed build with the latest stable release. |
+| `Sable.cmd update` | Download, verify and install a newer stable Windows x64 release. Exit the tray app first. |
+| `Sable.cmd notify-on` | Enable daily checks after full-password unlock. |
+| `Sable.cmd notify-off` | Disable daily checks. |
 
-Notifications are off by default. When enabled, a newer Windows package triggers a standard Windows tray notification. Windows notification settings can suppress it. Only an explicit update command installs a release. The preference travels with the app as `update-notifications.enabled`. The last check time lives under `%LOCALAPPDATA%\Sable` and is shared across copies on this account.
+The preference travels with the app as `update-notifications.disabled` when daily checks are off. The check timestamp lives under `%LOCALAPPDATA%\Sable` and is shared across copies on the same Windows account.
 
 ## Verification and recovery
 
-The installer gets the stable tag, exact asset size and SHA-256 digest from GitHub’s release API. It checks the downloaded ZIP, package paths, required files and executable version before changing the installation. The script and release metadata share GitHub as their trust source. This build is unsigned. Windows may ask you to verify the publisher or block a downloaded script.
+The installer reads the version, package size and SHA-256 digest from GitHub's stable release metadata. It verifies the download, package paths, required files and executable version before replacing application files. The script and release metadata share GitHub as their trust source. The build is unsigned, so Windows may ask you to verify the publisher.
 
-If a check fails, confirm access to GitHub, exit the tray app and retry. A locked file during replacement triggers restoration of the previous application files. If Windows prevents restoration, keep the reported staging folder. After a power loss or interruption, extract a verified ZIP into a fresh folder and copy the complete data folder beside the new executable, keeping the original for recovery. Data saved by 9.8.1 or later may require a compatible reader.
+If a versioned target folder already exists, check which copy has your vault. The installer stops before replacing an occupied target. If Windows prevents the rename, close any processes using the folder and retry from its parent directory. If a migration is interrupted, retry the installer against the same installation parent so it can recover. If recovery itself reports a staging folder, keep that folder and both installation paths until the vault and shortcuts have been checked.
 
-Sable.cmd respects configured execution policies. When all policy scopes are unconfigured, it requests RemoteSigned for its child shell only. If local policy or a downloaded file restriction prevents running the command, use the manual ZIP procedure. Follow your organization’s Windows policy.
+For manual recovery, extract a verified ZIP into a fresh folder and copy the complete data folder alongside it, keeping the original for recovery. Data saved by v9.8.1 or later may require a compatible reader.
+
+`Sable.cmd` respects configured PowerShell execution policies. When all scopes are unconfigured, it requests RemoteSigned for its child shell only. Use the manual ZIP procedure if your local policy restricts script execution.

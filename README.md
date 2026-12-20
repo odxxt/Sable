@@ -10,9 +10,9 @@ Sable keeps secrets, logins, shortcuts and server connections close at hand in a
 irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1 | iex
 ~~~
 
-This runs the [GitHub script](install.ps1) as your Windows user. It installs the latest standalone release in **Documents\Sable**, opens the folder and launches Sable. If Documents syncs to the cloud, see [custom locations](docs/INSTALL.md#earlier-portable-copies-and-custom-locations).
+The script installs the latest standalone release, shows download progress, opens the installed folder and launches Sable. The default for v9.9.1 is **Documents\Sable v9.9.1**. [Custom locations](docs/INSTALL.md#earlier-portable-copies-and-custom-locations) · [Installer source](install.ps1)
 
-**Updating?** Use **Settings → About Sable → Check for updates**, then select **Update to v… and restart** if offered. For the original 9.9.0 build or earlier, exit Sable from the tray and run the one-liner above from the folder containing `Sable.exe` to get the button. [Multiple copies or a custom vault?](docs/INSTALL.md#earlier-portable-copies-and-custom-locations) Keep a tested backup. The first save on 9.8.1 or later migrates older vaults.
+**Updating?** In **Settings → About Sable**, choose **Check for updates**, then **Update to v… and restart**. If you are upgrading from v9.9.0 or earlier, the current GitHub installer can update and rename the folder in one pass. Keep a tested backup. [Upgrade instructions](docs/INSTALL.md#update-an-existing-copy)
 
 <p align="center">
   <img src="docs/images/grid.png" width="300" alt="Sable's two-column grid with folders and saved entries">
@@ -22,7 +22,7 @@ This runs the [GitHub script](install.ps1) as your Windows user. It installs the
 
 ## Latest updates
 
-- **Portable updates in 9.9.0.** Run `.\Sable.cmd version` or `.\Sable.cmd check`. For optional daily tray alerts, run `.\Sable.cmd notify-on` and restart Sable. Disable with `.\Sable.cmd notify-off`.
+- **Portable updates in 9.9.1.** See download progress in PowerShell and About Sable. Updates rename the app folder for the new version and repair matching Windows shortcuts and startup entries. Sable checks daily after a full-password unlock by default. Turn this off in About Sable.
 
 - **Network change entries.** Save an adapter’s IPv4 or DNS settings and apply them from a single entry. Add either change or both, edit the dotted address fields, and review the values before applying.
 - **Modules from GitHub.** Install signed official modules through **Settings → Plugins & modules → GitHub catalog**. You can also install a module ZIP you already downloaded.
@@ -46,7 +46,7 @@ Sable is available as a portable app for **Windows 10 and 11, x64**. The ZIP inc
 3. Create or restore your vault. Keep your recovery key somewhere private outside the vault.
 4. Open Sable from the tray or press **Ctrl+Alt+Space**, then choose **+ → New entry**.
 
-When updating, quit Sable first and copy your full data folder beside the new executable. See the [upgrade guide](docs/USER-GUIDE.md#updating-or-moving) for details. Compare the ZIP’s SHA-256 with the checksum file on the release page if you want to verify your download.
+For a manual upgrade, quit Sable first and copy your full data folder beside the new executable. Compare the ZIP’s SHA-256 with the checksum file on the release page if you want to verify your download. [Manual upgrade guide](docs/USER-GUIDE.md#updating-or-moving)
 
 ## Security
 

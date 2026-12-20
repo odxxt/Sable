@@ -1,5 +1,12 @@
 # Changelog
 
+## 9.9.1
+
+- Show download progress, transfer speed and installation stages in PowerShell and About Sable. Find **Check for updates** immediately above **Open app folder**.
+- Check GitHub for updates at most once per day after a successful full-password unlock. About Sable has an off switch. Installing an update still requires your confirmation.
+- Install in a versioned folder such as **Sable v9.9.1**. Upgrades move the existing dedicated app folder, preserve its vault and data, and migrate matching shortcuts and the current user's Sable startup entry. The installer can roll back an interrupted migration.
+- Finish the folder rename from About Sable if v9.9.0's bundled updater installed the new build in the old folder.
+
 ## 9.9.0
 
 - **Build 1 refresh.** Check for updates in About Sable, then install and restart from the same button. The one-liner now detects additional portable locations and distinguishes builds with the same public version. Run it once from the original application folder after exiting Sable to get this refresh.

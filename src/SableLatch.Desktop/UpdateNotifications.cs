@@ -1,19 +1,41 @@
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
-using System.Windows.Forms;
 
 namespace SableLatch.Desktop;
 
 internal static class UpdateNotifications
 {
     private const string Latest = "https://api.github.com/repos/odxxt/Sable/releases/latest";
-    private static bool Enabled => File.Exists(Path.Combine(AppContext.BaseDirectory, "update-notifications.enabled"));
+    private static readonly object Gate = new();
+    private static Task<byte[]>? inFlight;
+    private static string Preference => Path.Combine(AppContext.BaseDirectory, "update-notifications.disabled");
+    internal static bool Enabled => !File.Exists(Preference);
+    internal static bool CheckDue(long last, long now) => last <= 0 || last > now || now - last >= TimeSpan.TicksPerDay;
 
     internal sealed record Release(string Tag, Version Build, string Hash);
     internal static Version Installed => Version.Parse(typeof(App).Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()!.Version);
 
+    internal static void SetEnabled(bool enabled)
+    {
+        if (enabled) File.Delete(Preference);
+        else using (File.Open(Preference, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read)) { }
+    }
+
     internal static async Task<Release?> CheckAsync(CancellationToken stop)
+    {
+        Task<byte[]> request;
+        lock (Gate)
+        {
+            if (inFlight == null || inFlight.IsCompleted) inFlight = FetchAsync();
+            request = inFlight;
+        }
+        var bytes = await request.WaitAsync(stop);
+        var latest = ReadRelease(bytes);
+        return latest.Build > Installed ? latest : null;
+    }
+
+    private static async Task<byte[]> FetchAsync()
     {
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
@@ -21,50 +43,51 @@ internal static class UpdateNotifications
             MaxResponseContentBufferSize = 512 * 1024
         };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Sable-Update-Check");
-        var latest = ReadRelease(await client.GetByteArrayAsync(Latest, stop));
-        return latest.Build > Installed ? latest : null;
+        return await client.GetByteArrayAsync(Latest).ConfigureAwait(false);
     }
 
-    internal static async Task RunAsync(NotifyIcon tray, CancellationToken stop)
-    {
-        while (Enabled && !stop.IsCancellationRequested)
-        {
-            try
-            {
-                if (ReserveDailyCheck())
-                {
-                    var newer = await CheckAsync(stop);
-                    if (newer != null && !stop.IsCancellationRequested && Enabled)
-                        tray.ShowBalloonTip(8000, $"Sable {newer.Tag} is available",
-                            "Open Settings > About Sable to check for updates.", ToolTipIcon.Info);
-                }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException
-                or OperationCanceledException or JsonException or InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-                // A failed check must never interrupt vault access.
-            }
-            try { await Task.Delay(TimeSpan.FromHours(1), stop); }
-            catch (OperationCanceledException) { return; }
-        }
-    }
-
-    private static bool ReserveDailyCheck()
+    internal static async Task<Release?> DailyAsync(CancellationToken stop)
     {
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sable");
         Directory.CreateDirectory(directory);
-        using var file = File.Open(Path.Combine(directory, "last-update-check"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var state = Path.Combine(directory, "last-update-check");
+        var cache = Path.Combine(directory, "daily-release.json");
         var now = DateTime.UtcNow.Ticks;
-        if (file.Length == sizeof(long))
+        using (var file = File.Open(state, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
-            using var reader = new BinaryReader(file, System.Text.Encoding.UTF8, leaveOpen: true);
-            var last = reader.ReadInt64();
-            if (last > 0 && last <= now && now - last < TimeSpan.TicksPerDay) return false;
+            if (file.Length == sizeof(long))
+            {
+                using var reader = new BinaryReader(file, System.Text.Encoding.UTF8, leaveOpen: true);
+                var last = reader.ReadInt64();
+                if (!CheckDue(last, now))
+                {
+                    if (!File.Exists(cache) || new FileInfo(cache).Length > 512 * 1024) return null;
+                    var cached = ReadRelease(File.ReadAllBytes(cache));
+                    return cached.Build > Installed ? cached : null;
+                }
+            }
+            File.Delete(cache);
+            file.SetLength(0);
+            using var writer = new BinaryWriter(file, System.Text.Encoding.UTF8, leaveOpen: true);
+            writer.Write(now);
         }
-        file.SetLength(0);
-        using var writer = new BinaryWriter(file);
-        writer.Write(now);
-        return true;
+        stop.ThrowIfCancellationRequested();
+        Task<byte[]> request;
+        lock (Gate)
+        {
+            if (inFlight == null || inFlight.IsCompleted) inFlight = FetchAsync();
+            request = inFlight;
+        }
+        var bytes = await request.WaitAsync(stop);
+        var release = ReadRelease(bytes);
+        var temporary = Path.Combine(directory, $"daily-release-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllBytes(temporary, bytes);
+            File.Move(temporary, cache, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
+        return release.Build > Installed ? release : null;
     }
 
     internal static Release ReadRelease(byte[] json)

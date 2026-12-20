@@ -33,15 +33,20 @@ byte[] ReleaseFixture(string version, bool preview = false, string platform = "w
         draft = false, prerelease = preview, tag_name = "v" + version,
         assets = new[] { new { name = $"Sable-v{version}-{platform}.zip", label, size = 1024, digest = "sha256:" + new string('a', 64) } }
     });
-var installedVersion = new Version(9, 9, 0, 0);
+var installedVersion = UpdateNotifications.Installed;
 bool Rejected(byte[] data)
 {
     try { UpdateNotifications.ReadRelease(data); return false; }
     catch (InvalidDataException) { return true; }
 }
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.10.0")).Build > installedVersion, "A newer stable Windows release qualifies for a notification");
-Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0")).Build == installedVersion &&
-    UpdateNotifications.ReadRelease(ReleaseFixture("9.8.1")).Build < installedVersion, "Current and older releases stay quiet");
+Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.1")).Build == installedVersion &&
+    UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", label: "Sable build 1")).Build < installedVersion, "Current and older releases stay quiet");
+var checkTime = DateTime.UnixEpoch.Ticks;
+Check(UpdateNotifications.CheckDue(0, checkTime) && !UpdateNotifications.CheckDue(checkTime, checkTime) &&
+    !UpdateNotifications.CheckDue(checkTime, checkTime + TimeSpan.TicksPerDay - 1) &&
+    UpdateNotifications.CheckDue(checkTime, checkTime + TimeSpan.TicksPerDay) &&
+    UpdateNotifications.CheckDue(checkTime + 1, checkTime), "Daily update check waits 24 hours and recovers from a clock reset");
 Check(Rejected(ReleaseFixture("10.0.0", true)) && Rejected(ReleaseFixture("10.0.0", platform: "source")) &&
     Rejected(ReleaseFixture("10.0.0-beta")), "Preview, incomplete and invalid releases are rejected");
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", label: "Sable build 1")).Build == new Version(9, 9, 0, 1),

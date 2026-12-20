@@ -117,6 +117,8 @@ public partial class MainWindow
         var placeholder = Text("Search your vault…", 12, true); placeholder.Margin = new Thickness(11, 0, 0, 0); placeholder.VerticalAlignment = VerticalAlignment.Center; placeholder.IsHitTestVisible = false; placeholder.Visibility = string.IsNullOrEmpty(search) ? Visibility.Visible : Visibility.Collapsed;
         searchHost.Children.Add(placeholder); grid.Children.Add(searchHost);
         var navigation = new StackPanel { Margin = new Thickness(0, 0, 0, 5) }; Grid.SetRow(navigation, 1); grid.Children.Add(navigation);
+        updatePromptHost = navigation;
+        ShowPendingUpdatePrompt();
         var navRow = new DockPanel(); navigation.Children.Add(navRow);
         if (folder is null) navRow.Children.Add(new TextBlock { Text = "All items", FontSize = 12, Margin = new Thickness(10, 10, 0, 0), VerticalAlignment = VerticalAlignment.Center });
         else

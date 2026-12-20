@@ -17,7 +17,11 @@ public partial class MainWindow
             {
                 if (DateTimeOffset.UtcNow < nextUnlockAttempt) { ShowError("Please wait a few seconds before trying again."); return; }
                 var value = password.Password; password.Clear(); var startEpoch = epoch;
-                var ok = await RunVault(() => Task.Run(() => vault.Unlock(value)), () => OnUnlocked());
+                var ok = await RunVault(() => Task.Run(() => vault.Unlock(value)), () =>
+                {
+                    OnUnlocked();
+                    AllowAutomaticUpdateCheck();
+                });
                 if (!ok && startEpoch == epoch) { Audit(AuditEvent.PasswordRejected); failedUnlocks++; nextUnlockAttempt = DateTimeOffset.UtcNow.AddSeconds(Math.Min(30, Math.Pow(2, Math.Min(5, failedUnlocks)))); }
             }
             var unlock = AsyncButton("Unlock  →", Unlock); stack.Children.Add(unlock); pageSubmit = unlock;

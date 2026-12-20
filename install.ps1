@@ -1,16 +1,17 @@
-# Windows PowerShell 5.1 or PowerShell 7 on Windows x64.
+﻿# Windows PowerShell 5.1 or PowerShell 7 on Windows x64.
 # Run directly, or pipe this script from the official GitHub repository to iex.
 param(
-    [ValidateSet('install', 'update', 'check', 'version', 'notify-on', 'notify-off', 'about-update')]
+    [ValidateSet('install', 'update', 'check', 'version', 'notify-on', 'notify-off', 'about-update', 'finish-update')]
     [string]$SableAction = 'install',
     [string]$InstallDir,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [string]$DataDir
 )
 
 # Local scope also keeps functions and preferences out of an interactive iex session.
 & {
     $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue'
+    $ProgressPreference = 'Continue'
     $repository = 'odxxt/Sable'
     $minimum = [version]'9.9.0'
 
@@ -25,14 +26,32 @@ param(
         return [version]$info.FileVersion
     }
 
-    function Find-SableFolder([string]$Default) {
-        $paths = @($Default)
-        $paths += Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Sable'
+    $documents = [Environment]::GetFolderPath('MyDocuments')
+    $local = [Environment]::GetFolderPath('LocalApplicationData')
+    $settings = Join-Path $local 'Sable'
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+
+    function Find-SableFolder {
+        $paths = @()
+        foreach ($root in @($documents, $local) | Where-Object { $_ } | Select-Object -Unique) {
+            Recover-SableUpdate $root
+            $paths += Join-Path $root 'Sable'
+            $paths += @(Get-ChildItem -LiteralPath $root -Directory -Filter 'Sable v*' -ErrorAction SilentlyContinue |
+                Where-Object Name -Match '^Sable v\d+\.\d+\.\d+$' | ForEach-Object FullName)
+        }
+        $lastPath = Join-Path $settings 'last-installation'
+        if ([IO.File]::Exists($lastPath)) {
+            $last = [IO.File]::ReadAllText($lastPath)
+            if ([IO.Path]::IsPathRooted($last)) {
+                Recover-SableUpdate ([IO.Path]::GetDirectoryName($last))
+                $paths += $last
+            }
+        }
         if ($PWD.Provider.Name -eq 'FileSystem') { $paths += $PWD.Path }
         foreach ($app in Get-Process -Name Sable -ErrorAction SilentlyContinue) {
             if ($app.Path) { $paths += [IO.Path]::GetDirectoryName($app.Path) }
         }
-        $startup = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name SableLatch -ErrorAction SilentlyContinue
+        $startup = Get-ItemProperty -LiteralPath $runKey -Name SableLatch -ErrorAction SilentlyContinue
         if ($startup.SableLatch -match '^"([A-Z]:\\[^"]+\\Sable\.exe)"\s+--tray\b') {
             $paths += [IO.Path]::GetDirectoryName($Matches[1])
         }
@@ -41,7 +60,69 @@ param(
             throw "Found multiple Sable folders. Choose one with -InstallDir: $($found -join ', ')"
         }
         if ($found.Count -eq 1) { return $found[0] }
-        return $Default
+    }
+
+    function Write-SableStatus([string]$Message, [long]$Received = -1, [long]$Total = -1, [long]$Speed = 0) {
+        if ($fromApp) {
+            $progress = @{ message = $Message; received = $Received; total = $Total; speed = $Speed }
+            [Console]::WriteLine('SABLE_PROGRESS_V1 ' + ($progress | ConvertTo-Json -Compress))
+        } elseif ($Received -lt 0) {
+            Write-Host $Message
+        } elseif ($Total -gt 0) {
+            $percent = [int][Math]::Floor(100 * $Received / $Total)
+            $status = '{0:N1} / {1:N1} MiB · {2:N1} MiB/s' -f ($Received / 1MB), ($Total / 1MB), ($Speed / 1MB)
+            Write-Progress -Id 991 -Activity $Message -Status $status -PercentComplete $percent
+        }
+    }
+
+    function Save-SableDownload($Release, [string]$Path) {
+        Add-Type -AssemblyName System.Net.Http
+        $client = [Net.Http.HttpClient]::new()
+        $timeout = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(5))
+        $file = $stream = $response = $null
+        $received = 0L
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $last = 0L
+        $message = "Downloading Sable v$($Release.Version.ToString(3)) · Windows x64"
+        Write-SableStatus $message
+        try {
+            $headers = $client.GetAsync($Release.Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $timeout.Token)
+            while (!$headers.Wait(250)) { Assert-SableUpdateActive }
+            $response = $headers.GetAwaiter().GetResult()
+            [void]$response.EnsureSuccessStatusCode()
+            if ($response.RequestMessage.RequestUri.Scheme -ne 'https' -or
+                ($null -ne $response.Content.Headers.ContentLength -and $response.Content.Headers.ContentLength -ne $Release.Size)) {
+                throw 'The release response does not match the expected size or protocol.'
+            }
+            $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+            $file = [IO.File]::Open($Path, 'CreateNew')
+            $buffer = [byte[]]::new(128KB)
+            while ($true) {
+                $pending = $stream.ReadAsync($buffer, 0, $buffer.Length, $timeout.Token)
+                while (!$pending.Wait(250)) {
+                    $timeout.Token.ThrowIfCancellationRequested()
+                    Assert-SableUpdateActive
+                    Write-SableStatus $message $received $Release.Size 0
+                }
+                $count = $pending.GetAwaiter().GetResult()
+                if (!$count) { break }
+                $received += $count
+                if ($received -gt $Release.Size) { throw 'The release download exceeds its expected size.' }
+                $file.Write($buffer, 0, $count)
+                if ($clock.ElapsedMilliseconds - $last -ge 250) {
+                    Write-SableStatus $message $received $Release.Size ([long]($received / [Math]::Max(1, $clock.Elapsed.TotalSeconds)))
+                    $last = $clock.ElapsedMilliseconds
+                }
+            }
+            Write-SableStatus $message $received $Release.Size 0
+        } finally {
+            foreach ($resource in $file,$stream,$response,$client,$timeout) { if ($resource) { $resource.Dispose() } }
+            if (!$fromApp) { Write-Progress -Id 991 -Activity $message -Completed }
+        }
+    }
+
+    function Assert-SableUpdateActive {
+        if ($cancelSignal -and $cancelSignal.WaitOne(0)) { throw 'Update cancelled.' }
     }
 
     function Get-SableRelease {
@@ -85,17 +166,12 @@ param(
         $size = 0L
         try {
             foreach ($entry in $zip.Entries) {
+                Assert-SableUpdateActive
                 $name = $entry.FullName.Replace('\', '/')
                 if ($name -in 'Themes/', 'Languages/') { continue }
                 # Only flat application files and known shipped presets. No vault paths,
                 # links, arbitrary subtrees, alternate streams or relative components.
-                if ($name -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.-]*\.dll$' -and
-                    $name -notin @('Sable.exe','createdump.exe','Sable.deps.json','Sable.runtimeconfig.json',
-                        'Sable.cmd','install.ps1','Themes/Graphite.json','Themes/Obsidian.json',
-                        'Themes/Slate.json','Languages/en.json','LICENSE','README.md','CHANGELOG.md',
-                        'THIRD-PARTY.md','OFFLINE-SECURITY.md','INSTALL.md','START-HERE.txt',
-                        'ANGLESHARP-LICENSE.txt','BOUNCYCASTLE-LICENSE.md','DOTNET-LICENSE.txt',
-                        'DOTNET-THIRD-PARTY-NOTICES.txt','WINDOWSDESKTOP-LICENSE.txt')) {
+                if (!(Test-SablePackageFile $name)) {
                     throw "Unexpected release entry: $name"
                 }
                 $size += $entry.Length
@@ -115,6 +191,16 @@ param(
         }
         if ((Get-SableVersion $Stage) -ne $Version) { throw 'Executable version does not match the release.' }
         return $files
+    }
+
+    function Test-SablePackageFile([string]$Name) {
+        return $Name -match '^[A-Za-z0-9_][A-Za-z0-9_.-]*\.dll$' -or
+            $Name -in @('Sable.exe','createdump.exe','Sable.deps.json','Sable.runtimeconfig.json',
+                'Sable.cmd','install.ps1','Themes/Graphite.json','Themes/Obsidian.json',
+                'Themes/Slate.json','Languages/en.json','LICENSE','README.md','CHANGELOG.md',
+                'THIRD-PARTY.md','OFFLINE-SECURITY.md','INSTALL.md','START-HERE.txt',
+                'ANGLESHARP-LICENSE.txt','BOUNCYCASTLE-LICENSE.md','DOTNET-LICENSE.txt',
+                'DOTNET-THIRD-PARTY-NOTICES.txt','WINDOWSDESKTOP-LICENSE.txt')
     }
 
     function Install-SableFiles([string]$Stage, [string]$Backup, [string[]]$Files) {
@@ -162,30 +248,248 @@ param(
         }
     }
 
+    function Move-SablePath([string]$Path, [string]$Old, [string]$New) {
+        if ($Path -eq $Old) { return $New }
+        if ($Path.StartsWith($Old + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            return $New + $Path.Substring($Old.Length)
+        }
+        return $Path
+    }
+
+    function Move-SableArguments([string]$Arguments, [string]$Old, [string]$New) {
+        [regex]::Replace($Arguments, '(?i)(^|\s)(--data-dir\s+)(?:"([^"]*)"|(\S+))', {
+            param($match)
+            $raw = if ($match.Groups[3].Success) { $match.Groups[3].Value } else { $match.Groups[4].Value }
+            $rebased = Move-SablePath $raw $Old $New
+            if ($rebased -eq $raw) { return $match.Value }
+            return $match.Groups[1].Value + $match.Groups[2].Value + '"' + $rebased + '"'
+        })
+    }
+
+    function Get-SableShortcutRoots {
+        foreach ($name in 'DesktopDirectory','StartMenu','Startup') {
+            $root = [Environment]::GetFolderPath($name)
+            if ($root -and [IO.Directory]::Exists($root)) { $root }
+        }
+    }
+
+    function Get-SableShortcuts([string]$Old, [string]$New, [string]$Scratch) {
+        $shell = New-Object -ComObject WScript.Shell
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $paths = [Collections.Generic.Queue[string]]::new()
+        foreach ($root in Get-SableShortcutRoots) { $paths.Enqueue($root) }
+        $startMenu = [Environment]::GetFolderPath('StartMenu')
+        $index = 0
+        while ($paths.Count) {
+            $dir = $paths.Dequeue()
+            if (!$seen.Add($dir)) { continue }
+            if (([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) -or
+                (Move-SablePath $dir $Old '') -ne $dir) { continue }
+            foreach ($item in Get-ChildItem -LiteralPath $dir -ErrorAction Stop) {
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                if ($item.PSIsContainer) {
+                    if ($startMenu -and ($dir -eq $startMenu -or
+                        $dir.StartsWith($startMenu + '\', [StringComparison]::OrdinalIgnoreCase))) { $paths.Enqueue($item.FullName) }
+                    continue
+                }
+                if ($item.Extension -ne '.lnk') { continue }
+                $link = $shell.CreateShortcut($item.FullName)
+                if ($link.TargetPath -ne (Join-Path $Old 'Sable.exe')) { continue }
+                $index++
+                $original = "link-$index-old.lnk"
+                $changed = "link-$index-new.lnk"
+                [IO.File]::Copy($item.FullName, (Join-Path $Scratch $original))
+                [IO.File]::Copy($item.FullName, (Join-Path $Scratch $changed))
+                $copy = $shell.CreateShortcut((Join-Path $Scratch $changed))
+                $copy.TargetPath = Join-Path $New 'Sable.exe'
+                $copy.Arguments = Move-SableArguments $link.Arguments $Old $New
+                $copy.WorkingDirectory = Move-SablePath $link.WorkingDirectory $Old $New
+                $copy.IconLocation = Move-SablePath $link.IconLocation $Old $New
+                $copy.Save()
+                [pscustomobject]@{ Path = $item.FullName; Old = $original; New = $changed }
+            }
+        }
+    }
+
+    function Set-SableLinks($Plan, [string]$Scratch, [bool]$Restore) {
+        $roots = @(Get-SableShortcutRoots)
+        foreach ($link in $Plan.Links) {
+            $path = $link.Path
+            $inside = $roots | Where-Object { $path.StartsWith($_ + '\', [StringComparison]::OrdinalIgnoreCase) }
+            if (!$inside -or $path -ne [IO.Path]::GetFullPath($path) -or $path -notlike '*.lnk' -or
+                $link.Old -notmatch '^link-\d+-old\.lnk$' -or $link.New -notmatch '^link-\d+-new\.lnk$') {
+                throw "Invalid shortcut record in $Scratch."
+            }
+            Assert-SablePath $path
+            for ($dir = [IO.DirectoryInfo]::new([IO.Path]::GetDirectoryName($path)); $dir; $dir = $dir.Parent) {
+                Assert-SablePath $dir.FullName
+                if ($dir.FullName -in $roots) { break }
+            }
+            $source = Join-Path $Scratch $(if ($Restore) { $link.Old } else { $link.New })
+            $previous = Join-Path $Scratch $(if ($Restore) { $link.New } else { $link.Old })
+            Assert-SablePath $source
+            Assert-SablePath $previous
+            if (![IO.File]::Exists($path)) {
+                if ($Restore) { Write-Warning "Shortcut was removed during the update: $path"; continue }
+                throw "Shortcut disappeared during update: $path"
+            }
+            $currentHash = (Get-FileHash -LiteralPath $path).Hash
+            $wantedHash = (Get-FileHash -LiteralPath $source).Hash
+            if ($currentHash -eq $wantedHash) { continue }
+            if ($currentHash -ne (Get-FileHash -LiteralPath $previous).Hash) {
+                if ($Restore) { Write-Warning "Kept a shortcut edited during the update: $path"; continue }
+                throw "Shortcut changed during update: $path"
+            }
+            $temporary = Join-Path ([IO.Path]::GetDirectoryName($path)) ('.sable-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            $backupLink = "$temporary.backup"
+            try {
+                [IO.File]::Copy($source, $temporary)
+                [IO.File]::Replace($temporary, $path, $backupLink)
+                if ((Get-FileHash -LiteralPath $path).Hash -ne $wantedHash) { throw "Could not verify shortcut: $path" }
+            } finally {
+                [IO.File]::Delete($temporary)
+                [IO.File]::Delete($backupLink)
+            }
+        }
+        if ($Plan.StartupOld) {
+            $current = (Get-ItemProperty -LiteralPath $runKey -Name SableLatch -ErrorAction SilentlyContinue).SableLatch
+            $wanted = if ($Restore) { $Plan.StartupOld } else { $Plan.StartupNew }
+            $previous = if ($Restore) { $Plan.StartupNew } else { $Plan.StartupOld }
+            if ($current -eq $wanted) { return }
+            if ($current -ne $previous) {
+                if ($Restore) { Write-Warning 'Kept the startup setting edited during the update.'; return }
+                throw 'Sable startup settings changed during the update.'
+            }
+            Set-ItemProperty -LiteralPath $runKey -Name SableLatch -Value $wanted
+        }
+    }
+
+    function Restore-SableUpdate($Plan, [string]$Scratch) {
+        # Restore the directory before the files. Each action can be repeated after an interruption.
+        Assert-SablePath $Plan.Old
+        Assert-SablePath $Plan.New
+        if ($Plan.Old -ne $Plan.New -and [IO.Directory]::Exists($Plan.New)) {
+            if ([IO.Directory]::Exists($Plan.Old)) { throw "Both installation paths exist. Keep $Scratch for recovery." }
+            [IO.Directory]::Move($Plan.New, $Plan.Old)
+        }
+        if (![IO.Directory]::Exists($Plan.Old)) { throw "Installation folder missing. Keep $Scratch for recovery." }
+        $previous = Join-Path $Scratch 'previous'
+        $staged = Join-Path $Scratch 'new'
+        Assert-SablePath $previous
+        Assert-SablePath $staged
+        foreach ($name in $Plan.Files | Sort-Object { $_ -eq 'Sable.exe' }) {
+            if (!(Test-SablePackageFile $name)) { throw "Invalid file record in $Scratch." }
+            $path = Join-Path $Plan.Old $name
+            $saved = Join-Path $previous $name
+            Assert-SablePath ([IO.Path]::GetDirectoryName($path))
+            Assert-SablePath ([IO.Path]::GetDirectoryName($saved))
+            Assert-SablePath $path
+            if ([IO.File]::Exists($saved)) {
+                Assert-SablePath $saved
+                [IO.File]::Delete($path)
+                [IO.File]::Move($saved, $path)
+            } elseif ($name -notin $Plan.Original -and ![IO.File]::Exists((Join-Path $staged $name))) {
+                [IO.File]::Delete($path)
+            }
+        }
+        Set-SableLinks $Plan $Scratch $true
+    }
+
+    function Recover-SableUpdate([string]$Root) {
+        if (!$Root -or ![IO.Directory]::Exists($Root)) { return }
+        $pending = @(Get-ChildItem -LiteralPath $Root -Directory -Force -Filter '.sable-stage-*' |
+            Where-Object { $_.Name -match '^\.sable-stage-[a-f0-9]{32}$' -and
+                [IO.File]::Exists((Join-Path $_.FullName 'migration.bin')) })
+        foreach ($entry in $pending) {
+            Assert-SablePath $entry.FullName
+            $record = Join-Path $entry.FullName 'migration.bin'
+            Assert-SablePath $record
+            $hold = Open-SableUpdateLock $Root
+            try {
+                if (![IO.File]::Exists($record)) { continue }
+                if ([IO.FileInfo]::new($record).Length -gt 1MB) { throw "Invalid Sable recovery record at $record." }
+                $plan = (Get-SableJournal $record) | ConvertFrom-Json
+                foreach ($path in $plan.Old,$plan.New) {
+                    if (!$path -or $path -ne [IO.Path]::GetFullPath($path) -or [IO.Path]::GetDirectoryName($path) -ne $Root) {
+                        throw "Invalid Sable recovery record at $record."
+                    }
+                }
+                if ($plan.New -ne $plan.Old -and [IO.Path]::GetFileName($plan.New) -notmatch '^Sable v\d+\.\d+\.\d+$') {
+                    throw "Invalid target at $record."
+                }
+                if (![IO.File]::Exists((Join-Path $entry.FullName 'committed'))) {
+                    Write-Host "Recovering the interrupted Sable update in $($plan.Old)"
+                    Restore-SableUpdate $plan $entry.FullName
+                }
+                [IO.File]::Delete($record)
+                try { [IO.Directory]::Delete($entry.FullName, $true) }
+                catch { Write-Warning "Temporary Sable files remain in $($entry.FullName)." }
+            } finally { $hold.Dispose() }
+        }
+    }
+
+    function Get-SableJournal([string]$Path) {
+        if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Security }
+        $entropy = [Text.Encoding]::UTF8.GetBytes($Path.ToUpperInvariant())
+        $bytes = [Security.Cryptography.ProtectedData]::Unprotect(
+            [IO.File]::ReadAllBytes($Path), $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        return [Text.Encoding]::UTF8.GetString($bytes)
+    }
+
+    function Write-SableJournal($Plan, [string]$Path) {
+        if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Security }
+        $entropy = [Text.Encoding]::UTF8.GetBytes($Path.ToUpperInvariant())
+        $bytes = [Text.Encoding]::UTF8.GetBytes(($Plan | ConvertTo-Json -Depth 6))
+        $record = [Security.Cryptography.ProtectedData]::Protect($bytes, $entropy, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $file = [IO.File]::Open("$Path.tmp", 'CreateNew')
+        try { $file.Write($record, 0, $record.Length); $file.Flush($true) }
+        finally { $file.Dispose() }
+        [IO.File]::Move("$Path.tmp", $Path)
+    }
+
+    function Open-SableUpdateLock([string]$Root) {
+        $lock = Join-Path $Root '.sable-update.lock'
+        Assert-SablePath $lock
+        try {
+            return [IO.FileStream]::new($lock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite,
+                [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+        } catch { throw "Another Sable update is active in $Root. Retry when it finishes." }
+    }
+
     if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or ![Environment]::Is64BitOperatingSystem) {
         throw 'Sable requires 64-bit Windows.'
     }
+    $fromApp = $SableAction -in 'about-update','finish-update'
+    $finish = $SableAction -eq 'finish-update'
+    $release = $null
     if (!$InstallDir) {
-        $documents = [Environment]::GetFolderPath('MyDocuments')
-        if (!$documents) { throw 'Cannot locate Documents. Specify -InstallDir.' }
-        $InstallDir = Find-SableFolder (Join-Path $documents 'Sable')
+        Write-SableStatus 'Looking for Sable installations...'
+        $InstallDir = Find-SableFolder
     }
-    $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+    if (!$InstallDir) {
+        if (!$documents) { throw 'Cannot locate Documents. Specify -InstallDir.' }
+        Write-SableStatus 'Checking GitHub for Sable updates...'
+        $release = Get-SableRelease
+        $InstallDir = Join-Path $documents ("Sable v" + $release.Version.ToString(3))
+    }
+    $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir).TrimEnd([char]'\')
+    if ($destination -match '^[A-Za-z]:$') { throw 'Choose a dedicated Sable folder.' }
     $parent = [IO.DirectoryInfo]::new($destination).Parent
     if (!$parent) { throw 'Choose a dedicated Sable folder.' }
+    Recover-SableUpdate $parent.FullName
     Assert-SablePath $destination
     $current = Get-SableVersion $destination
     if (!$current -and $SableAction -ne 'install') { throw "Sable is not installed in $destination." }
     if ($SableAction -eq 'version') { Write-Output "Sable v$($current.ToString(3)) (build $($current.Revision))"; return }
     if ($SableAction -in 'notify-on','notify-off') {
-        $flag = Join-Path $destination 'update-notifications.enabled'
+        $flag = Join-Path $destination 'update-notifications.disabled'
         Assert-SablePath $flag
-        if ($SableAction -eq 'notify-on') {
+        if ($SableAction -eq 'notify-off') {
             if (![IO.File]::Exists($flag)) { [IO.File]::Create($flag).Dispose() }
-            Write-Output 'Update notifications enabled. Restart Sable to begin checking.'
+            Write-Output 'Automatic update checks disabled.'
         } else {
             [IO.File]::Delete($flag)
-            Write-Output 'Update notifications disabled.'
+            Write-Output 'Automatic update checks enabled after full-password unlock.'
         }
         return
     }
@@ -193,52 +497,99 @@ param(
         [IO.Directory]::GetFileSystemEntries($destination).Length -gt 0) {
         throw "Choose an empty directory or an existing Sable installation. Found unrelated files in $destination."
     }
-    $release = Get-SableRelease
+    if (!$finish -and !$release) {
+        Write-SableStatus 'Checking GitHub for Sable updates...'
+        $release = Get-SableRelease
+    }
+    $version = if ($finish) { $current } else { $release.Version }
     if ($SableAction -eq 'check') {
-        Write-Output "Installed v$($current.ToString(3)) (build $($current.Revision)). Latest stable v$($release.Version.ToString(3)) (build $($release.Version.Revision))."
-        if ($current -lt $release.Version) { Write-Output 'Exit Sable and run .\Sable.cmd update.' }
+        Write-Output "Installed v$($current.ToString(3)) (build $($current.Revision)). Latest stable v$($version.ToString(3)) (build $($version.Revision))."
+        if ($current -lt $version) { Write-Output 'Exit Sable and run .\Sable.cmd update.' }
         return
     }
-    if ($current -and $current -ge $release.Version) {
+    if (!$finish -and $current -and $current -ge $version) {
         Write-Output "Sable v$($current.ToString(3)) is already up to date in $destination."
         return
     }
+    $target = $destination
+    if ($current -and ($finish -or $current.ToString(3) -ne $version.ToString(3))) {
+        $target = Join-Path $parent.FullName "Sable v$($version.ToString(3))"
+    }
+    if ($finish -and $target -eq $destination) { return }
+    if ($target -ne $destination) {
+        if (Test-Path -LiteralPath $target) { throw "The versioned folder already exists: $target. Choose the intended copy before updating." }
+        $protected = @($documents,$local,$env:USERPROFILE,$env:WINDIR,$env:ProgramFiles,
+            [Environment]::GetFolderPath('DesktopDirectory'),[Environment]::GetFolderPath('Personal'))
+        if ($destination -in $protected -or ![IO.File]::Exists((Join-Path $destination 'Sable.dll')) -or
+            ![IO.File]::Exists((Join-Path $destination 'Sable.runtimeconfig.json'))) {
+            throw "Sable needs its own folder before it can move $destination."
+        }
+        Write-SableStatus "Folder after update: $target"
+    }
     $executable = Join-Path $destination 'Sable.exe'
-    $fromApp = $SableAction -eq 'about-update'
+    $owner = $cancelSignal = $null
     $confirmed = $false
     if ($fromApp) {
-        if ($env:SABLE_UPDATE_HASH -ne $release.Hash -or !$env:SABLE_UPDATE_DATA) {
+        if ((!$finish -and $env:SABLE_UPDATE_HASH -ne $release.Hash) -or !$env:SABLE_UPDATE_DATA) {
             throw 'Release changed. Check for updates again.'
         }
         $owner = [Diagnostics.Process]::GetProcessById([int]$env:SABLE_UPDATE_PID)
         if ($owner.MainModule.FileName -ne $executable) { throw 'Unexpected Sable process.' }
+        if ($env:SABLE_UPDATE_CANCEL -match '^Local\\SableCancel-[a-f0-9]{32}$') {
+            $cancelSignal = [Threading.EventWaitHandle]::OpenExisting($env:SABLE_UPDATE_CANCEL)
+        }
+        $DataDir = $env:SABLE_UPDATE_DATA
     } elseif ($current) {
         try { [IO.File]::Open($executable, 'Open', 'ReadWrite', 'None').Dispose() }
-        catch { throw "Exit Sable from its tray icon, then retry from the application folder: $destination" }
+        catch { throw "Exit Sable from its tray icon, then retry: $destination" }
+        if (!$DataDir) {
+            $entry = (Get-ItemProperty -LiteralPath $runKey -Name SableLatch -ErrorAction SilentlyContinue).SableLatch
+            if ($entry -match '^"([^"]+)"\s+--tray\s+--data-dir\s+"([^"]+)"\s*$' -and $Matches[1] -eq $executable) {
+                $DataDir = $Matches[2]
+            }
+        }
+    }
+    if (!$DataDir -and $current) {
+        $legacy = Join-Path $destination 'SableLatch-data'
+        $DataDir = if ([IO.Directory]::Exists($legacy)) { $legacy } else { Join-Path $destination 'Sable-data' }
+    }
+    if ($DataDir) { $DataDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDir) }
+    $vaultExists = $DataDir -and [IO.File]::Exists((Join-Path $DataDir 'vault.sable'))
+    if ($current -and !$fromApp -and !$NoLaunch -and !$vaultExists) {
+        Write-Warning 'No vault was found in the expected folder. After updating, reopen Sable with your usual shortcut, or specify -DataDir.'
+        $NoLaunch = $true
+    }
+    $nextData = if ($DataDir) { Move-SablePath $DataDir $destination $target }
+    if ($current) {
+        Write-SableStatus "Installed v$($current.ToString(3)). Target v$($version.ToString(3))."
     }
     [void][IO.Directory]::CreateDirectory($parent.FullName)
     $scratch = Join-Path $parent.FullName ('.sable-stage-' + [guid]::NewGuid().ToString('N'))
     $zipFile = Join-Path $scratch 'release.zip'
     $stage = Join-Path $scratch 'new'
     $backup = Join-Path $scratch 'previous'
+    $journal = Join-Path $scratch 'migration.bin'
     [void][IO.Directory]::CreateDirectory($scratch)
-    $success = $false
-    $lease = $null
+    $lease = $process = $ready = $null
+    $plan = $null
+    $launched = $false
     try {
-        Write-Output "Downloading Sable v$($release.Version.ToString(3)) for Windows x64..."
-        Invoke-WebRequest -UseBasicParsing -Uri $release.Url -OutFile $zipFile -TimeoutSec 300
-        if ((Get-Item -LiteralPath $zipFile).Length -ne $release.Size -or
-            (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash -ne $release.Hash) {
-            throw 'The release download failed SHA-256 or size verification.'
+        $files = @()
+        if (!$finish) {
+            Save-SableDownload $release $zipFile
+            Assert-SableUpdateActive
+            Write-SableStatus 'Verifying package...'
+            if ((Get-Item -LiteralPath $zipFile).Length -ne $release.Size -or
+                (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash -ne $release.Hash) {
+                throw 'The release download failed SHA-256 or size verification.'
+            }
+            Write-SableStatus 'Preparing files...'
+            $files = @(Expand-SableRelease $zipFile $stage $version)
         }
-        $files = Expand-SableRelease $zipFile $stage $release.Version
-        # Serialize the short commit phase. No installer writes inside vault directories.
-        $lockFile = Join-Path $parent.FullName ('.' + [IO.DirectoryInfo]::new($destination).Name + '.sable-update.lock')
-        try {
-            $lease = [IO.FileStream]::new($lockFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
-                [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
-        } catch { throw "Cannot lock $destination for update. Check folder permissions or retry when the other installer exits." }
+        Assert-SableUpdateActive
+        $lease = Open-SableUpdateLock $parent.FullName
         Assert-SablePath $destination
+        Assert-SablePath $target
         if (!$current) {
             if (![IO.Directory]::Exists($destination)) {
                 [IO.Directory]::Move($stage, $destination)
@@ -247,8 +598,23 @@ param(
             } else { throw 'Installation folder changed during download. Retry.' }
         } else {
             if ((Get-SableVersion $destination) -ne $current) { throw 'Installation changed during download. Retry.' }
+            if ($target -ne $destination -and (Test-Path -LiteralPath $target)) { throw "The target folder is occupied: $target" }
+            $original = @($files | Where-Object { [IO.File]::Exists((Join-Path $destination $_)) })
+            $links = @()
+            $startupOld = $startupNew = $null
+            if ($target -ne $destination) {
+                $links = @(Get-SableShortcuts $destination $target $scratch)
+                $startup = (Get-ItemProperty -LiteralPath $runKey -Name SableLatch -ErrorAction SilentlyContinue).SableLatch
+                if ($startup -match '^"([^"]+)"(.*)$' -and $Matches[1] -eq $executable) {
+                    $startupOld = $startup
+                    $startupNew = '"' + (Join-Path $target 'Sable.exe') + '"' + (Move-SableArguments $Matches[2] $destination $target)
+                }
+            }
+            $plan = @{ Old = $destination; New = $target; Files = $files; Original = $original
+                       Links = $links; StartupOld = $startupOld; StartupNew = $startupNew }
             if ($fromApp) {
-                # Only a verified, staged package can request a graceful shutdown.
+                Assert-SableUpdateActive
+                Write-SableStatus 'Ready to restart and install...'
                 [Console]::WriteLine('SABLE_READY')
                 if ([Console]::ReadLine() -cne 'INSTALL') { throw 'Update cancelled.' }
                 $confirmed = $true
@@ -256,36 +622,75 @@ param(
             }
             try { [IO.File]::Open($executable, 'Open', 'ReadWrite', 'None').Dispose() }
             catch { throw 'Exit Sable from its tray icon before updating.' }
-            Install-SableFiles $stage $backup $files
+            Write-SableJournal $plan $journal
+            Write-SableStatus 'Updating folder and shortcuts...'
+            if ($target -ne $destination) {
+                try { [IO.Directory]::Move($destination, $target) }
+                catch { throw "Cannot rename $destination. Close Explorer, terminals or other apps using it, then retry from its parent folder. $($_.Exception.Message)" }
+            }
+            $destination = $target
+            if (!$finish) { Install-SableFiles $stage $backup $files }
+            if ((Get-SableVersion $target) -ne $version) { throw 'Could not verify the updated executable.' }
+            if ($vaultExists -and ![IO.File]::Exists((Join-Path $nextData 'vault.sable'))) { throw 'The expected vault is missing after the move.' }
+            Set-SableLinks $plan $scratch $false
+            if (!$NoLaunch -and $version -ge [version]'9.9.1.0') {
+                Write-SableStatus "Starting Sable v$($version.ToString(3))..."
+                $signal = 'Local\SableUpdated-' + [guid]::NewGuid().ToString('N')
+                $ready = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, $signal)
+                $argument = '--update-ready "' + $signal + '"'
+                if ($nextData) { $argument += ' --data-dir "' + ($nextData -replace '(\\+)$', '$1$1') + '"' }
+                if ($vaultExists) { $argument += ' --expect-vault' }
+                $process = Start-Process -FilePath (Join-Path $target 'Sable.exe') -WorkingDirectory $target -ArgumentList $argument -PassThru
+                if (!$ready.WaitOne(20000) -or $process.HasExited) { throw 'The updated app did not confirm startup.' }
+                $launched = $true
+            }
+            [IO.File]::WriteAllText((Join-Path $scratch 'committed'), '')
+            [IO.File]::Delete($journal)
         }
-        $success = $true
     } catch {
+        $failure = $_
+        $restored = $false
+        try {
+            if ($process -and !$process.HasExited) { $process.Kill(); $process.WaitForExit(5000) | Out-Null }
+            if ([IO.File]::Exists($journal)) {
+                Restore-SableUpdate $plan $scratch
+                [IO.File]::Delete($journal)
+            }
+            $restored = $true
+        } catch { $failure = "Could not complete rollback. Keep $scratch for recovery. $($_.Exception.Message)" }
         if ($confirmed -and $owner.HasExited) {
             Add-Type -AssemblyName PresentationFramework
-            [void][Windows.MessageBox]::Show("Sable could not complete the update. $($_.Exception.Message)", 'Sable')
+            [void][Windows.MessageBox]::Show("Sable could not complete the update. $failure`nPrevious app: $executable", 'Sable')
+            if ($restored -and !$NoLaunch -and [IO.File]::Exists($executable) -and
+                (!$vaultExists -or [IO.File]::Exists((Join-Path $DataDir 'vault.sable')))) {
+                Start-Process -FilePath $executable -WorkingDirectory ([IO.Path]::GetDirectoryName($executable)) -ArgumentList ('--data-dir "' + ($DataDir -replace '(\\+)$', '$1$1') + '"')
+            }
         }
-        throw
+        throw $failure
     } finally {
-        if ($lease) { $lease.Dispose() }
-        if ($success -or ![IO.Directory]::Exists($backup) -or
-            [IO.Directory]::GetFiles($backup, '*', 'AllDirectories').Length -eq 0) {
+        foreach ($resource in $process,$ready,$lease,$owner,$cancelSignal) { if ($resource) { $resource.Dispose() } }
+        if (![IO.File]::Exists($journal)) {
             try { [IO.Directory]::Delete($scratch, $true) }
-            catch { Write-Warning "Remove temporary installation files from $scratch when it is available." }
+            catch { Write-Warning "Temporary Sable files remain in $scratch." }
         }
     }
-    if ($fromApp) {
-        $data = $env:SABLE_UPDATE_DATA
-        $env:SABLE_UPDATE_DATA = $env:SABLE_UPDATE_HASH = $env:SABLE_UPDATE_PID = $null
-        $quotedData = $data -replace '(\\+)$', '$1$1'
-        Start-Process -FilePath $executable -WorkingDirectory $destination -ArgumentList ('--data-dir "' + $quotedData + '"')
-        return
-    }
-    Write-Output "Sable v$($release.Version.ToString(3)) is ready in $destination."
-    if (!$NoLaunch) {
+    try {
+        [void][IO.Directory]::CreateDirectory($settings)
+        $lastPath = Join-Path $settings 'last-installation'
+        Assert-SablePath $lastPath
+        [IO.File]::WriteAllText($lastPath, $target)
+    } catch { Write-Warning 'Could not save the installation location.' }
+    Write-Output "Sable v$($version.ToString(3)) is ready in $target."
+    if (!$NoLaunch -and !$launched) {
         if (!$current) {
-            try { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + $destination + '"') }
-            catch { Write-Warning "Open the folder manually: $destination" }
+            try { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + $target + '"') }
+            catch { Write-Warning "Open the folder manually: $target" }
         }
-        Start-Process -FilePath $executable -WorkingDirectory $destination
+        $app = Join-Path $target 'Sable.exe'
+        if ($nextData) {
+            Start-Process -FilePath $app -WorkingDirectory $target -ArgumentList ('--data-dir "' + ($nextData -replace '(\\+)$', '$1$1') + '"')
+        } else {
+            Start-Process -FilePath $app -WorkingDirectory $target
+        }
     }
 }

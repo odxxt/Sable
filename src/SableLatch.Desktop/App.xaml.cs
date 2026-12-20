@@ -28,6 +28,11 @@ public partial class App : Application
         CaptureProtection.Register();
         var dataIndex = Array.IndexOf(e.Args, "--data-dir");
         DataDirectory = dataIndex >= 0 && dataIndex + 1 < e.Args.Length ? Path.GetFullPath(e.Args[dataIndex + 1]) : PortableData.DefaultDirectory(AppContext.BaseDirectory);
+        if (e.Args.Contains("--expect-vault") && !File.Exists(Path.Combine(DataDirectory, "vault.sable")))
+        {
+            Shutdown(1);
+            return;
+        }
         var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(DataDirectory.ToUpperInvariant())))[..24];
         instance = new Mutex(true, "Local\\SableLatch-" + id, out var created);
         if (!created) { MessageBox.Show("Sable is already running for this vault. Open it from the tray.", "Sable"); Shutdown(); return; }
@@ -43,9 +48,19 @@ public partial class App : Application
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { /* Retry on the next launch; never open the vault to clean temporary files. */ }
         var window = new MainWindow(); MainWindow = window;
         if (PreviewMode) window.Loaded += (_, _) => window.ShowPreview();
-        if (e.Args.Contains("--tray") && !PreviewMode)
-            new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
-        else window.Show();
+        var signalIndex = Array.IndexOf(e.Args, "--update-ready");
+        EventWaitHandle? updateReady = null;
+        if (signalIndex >= 0 && signalIndex + 1 < e.Args.Length &&
+            e.Args[signalIndex + 1].StartsWith(@"Local\SableUpdated-", StringComparison.Ordinal))
+            EventWaitHandle.TryOpenExisting(e.Args[signalIndex + 1], out updateReady);
+        using (updateReady)
+        {
+            if (updateReady != null) window.Loaded += (_, _) => window.ShowUpdateRestartStatus();
+            if (e.Args.Contains("--tray") && !PreviewMode)
+                new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            else window.Show();
+            updateReady?.Set();
+        }
     }
     protected override void OnExit(ExitEventArgs e) {
         NativeRdpSettings.ReleaseActive();

@@ -5,31 +5,42 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$installer = (Resolve-Path -LiteralPath "$PSScriptRoot\..\install.ps1").Path
+$source = [IO.File]::ReadAllText((Resolve-Path -LiteralPath "$PSScriptRoot\..\install.ps1").Path)
 $packagePath = (Resolve-Path -LiteralPath $Package).Path
 $oldPackage = (Resolve-Path -LiteralPath $Previous).Path
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('Sable test ' + [guid]::NewGuid().ToString('N'))
 $target = Join-Path $testRoot 'Existing copy'
-$fresh = Join-Path $testRoot 'Sable'
+$fresh = Join-Path $testRoot 'fresh custom'
+$shortcutRoot = Join-Path $testRoot 'shortcuts'
+$settingsRoot = Join-Path $testRoot 'settings'
 $launches = [Collections.Generic.List[string]]::new()
 $asset = [pscustomobject]@{
-    label = 'Sable build 1'
+    label = 'Sable build 0'
     name = [IO.Path]::GetFileName($packagePath)
     digest = 'sha256:' + (Get-FileHash -LiteralPath $packagePath).Hash
     size = [IO.FileInfo]::new($packagePath).Length
 }
 $tag = $asset.name.Replace('Sable-', '').Replace('-win-x64.zip', '')
+$updated = Join-Path $testRoot "Sable $tag"
 $fixture = [pscustomobject]@{ tag_name = $tag; draft = $false; prerelease = $false; assets = @($asset) }
 function Invoke-RestMethod {
     param($Uri,$Headers,$TimeoutSec,[switch]$UseBasicParsing)
     if ($Uri -cne 'https://api.github.com/repos/odxxt/Sable/releases/latest') { throw "Unexpected metadata URL $Uri" }
     return $fixture
 }
-function Invoke-WebRequest {
-    param($Uri,$OutFile,$TimeoutSec,[switch]$UseBasicParsing)
-    if ($Uri -cne "https://github.com/odxxt/Sable/releases/download/$tag/$($asset.name)") { throw "Unexpected asset URL $Uri" }
-    [IO.File]::Copy($packagePath, $OutFile)
-}
+$text = $source.Replace("[Environment]::GetFolderPath('MyDocuments')", '$documentsRoot').
+    Replace("[Environment]::GetFolderPath('LocalApplicationData')", '$settingsRoot').
+    Replace('function Get-SableShortcutRoots {', 'function Get-SableShortcutRoots { $shortcutRoot; return;').
+    Replace('function Save-SableDownload($Release, [string]$Path) {', @'
+function Save-SableDownload($Release, [string]$Path) {
+        if ($Release.Url -cne "https://github.com/odxxt/Sable/releases/download/$tag/$($asset.name)") { throw 'Unexpected package URL' }
+        [IO.File]::Copy($packagePath, $Path)
+        return
+'@)
+$installer = [scriptblock]::Create($text)
+function Get-Process { param($Name,$ErrorAction) }
+function Get-ItemProperty { param($LiteralPath,$Name,$ErrorAction) @{SableLatch=$script:startup} }
+function Set-ItemProperty { param($LiteralPath,$Name,$Value) $script:startup=$Value }
 function Start-Process {
     param($FilePath,$ArgumentList,$WorkingDirectory)
     if ([IO.Path]::GetFileName($FilePath) -eq 'explorer.exe' -and $ArgumentList -ne ('"' + $fresh + '"')) { throw 'Explorer opened the wrong folder.' }
@@ -51,6 +62,9 @@ function Assert-Rejection([scriptblock]$Operation,[string]$Expected) {
 }
 try {
     [void][IO.Directory]::CreateDirectory($testRoot)
+    [void][IO.Directory]::CreateDirectory($shortcutRoot)
+    $documentsRoot = Join-Path $testRoot 'Documents'
+    [void][IO.Directory]::CreateDirectory($documentsRoot)
     [IO.Compression.ZipFile]::ExtractToDirectory($oldPackage, $target)
     $canaries = @('Sable-data/vault.sable','Sable-data/attachments/a.sableblob','Sable-data/modules/example/manifest.json',
         'SableLatch-data/vault.sable','SableLatch-data/host.json','personal.txt','backups/old.sablebackup','update-notifications.enabled')
@@ -60,6 +74,15 @@ try {
         [IO.File]::WriteAllText($path, "preserve $name")
     }
     $original = (Get-FileHash -LiteralPath "$target\Sable.exe").Hash
+    $script:startup = '"' + "$target\Sable.exe" + '" --tray --data-dir "' + "$target\SableLatch-data" + '"'
+    $oldStartup = $script:startup
+    $shell = New-Object -ComObject WScript.Shell
+    $linkPath = Join-Path $shortcutRoot 'My Sable.lnk'
+    $link = $shell.CreateShortcut($linkPath)
+    $link.TargetPath = "$target\Sable.exe"
+    $link.WorkingDirectory = $target
+    $link.Arguments = '--tray --data-dir "' + "$target\SableLatch-data" + '"'
+    $link.Save()
     $fixture.prerelease = $true
     Assert-Rejection { & $installer -InstallDir $target } 'invalid stable release'
     $fixture.prerelease = $false
@@ -75,32 +98,60 @@ try {
     try { Assert-Rejection { & $installer -InstallDir $target } 'used by another process|being used|access|Move' }
     finally { $held.Dispose() }
     Assert-Installer ((Get-FileHash -LiteralPath "$target\Sable.exe").Hash -eq $original) 'old executable restored after a failed file replacement'
+    Assert-Installer ($script:startup -ceq $oldStartup -and $shell.CreateShortcut($linkPath).TargetPath -eq "$target\Sable.exe") 'startup and shortcut restored'
+    [void][IO.Directory]::CreateDirectory($updated)
+    Assert-Rejection { & $installer -InstallDir $target -SableAction update -NoLaunch } 'already exists'
+    [IO.Directory]::Delete($updated)
     & $installer -InstallDir $target -SableAction update -NoLaunch
+    Assert-Installer (![IO.Directory]::Exists($target)) 'old application folder moved'
     foreach ($name in $canaries) {
-        Assert-Installer ([IO.File]::ReadAllText((Join-Path $target $name)) -ceq "preserve $name") "preserved $name"
+        Assert-Installer ([IO.File]::ReadAllText((Join-Path $updated $name)) -ceq "preserve $name") "preserved $name"
     }
-    Assert-Installer ((& $installer -InstallDir $target -SableAction version) -eq "Sable $tag (build 1)") 'version after update'
-    $same = & $installer -InstallDir $target
+    Assert-Installer ($shell.CreateShortcut($linkPath).TargetPath -eq "$updated\Sable.exe" -and
+        $shell.CreateShortcut($linkPath).Arguments -like "*$updated\SableLatch-data*" -and
+        $script:startup -like "*$updated\SableLatch-data*") 'migrated shortcut, startup and data arguments'
+    Assert-Installer ((& $installer -InstallDir $updated -SableAction version) -eq "Sable $tag (build 0)") 'version after update'
+    $same = & $installer -InstallDir $updated
     Assert-Installer ($same -match 'already up to date' -and !$launches.Count) 'repeat installation is a no-op'
+    $interrupted = Join-Path $testRoot 'interrupted'
+    $old = Join-Path $interrupted 'Sable v9.9.0'
+    $new = Join-Path $interrupted "Sable $tag"
+    $stage = Join-Path $interrupted ('.sable-stage-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory((Join-Path $stage 'previous'))
+    [IO.Compression.ZipFile]::ExtractToDirectory($oldPackage, $new)
+    [IO.File]::Copy("$new\Sable.exe", "$stage\previous\Sable.exe")
+    [IO.File]::WriteAllText("$new\Sable.exe", 'interrupted replacement')
+    [IO.File]::WriteAllText("$new\untouched.txt", 'keep this file')
+    $journal = Join-Path $stage 'migration.bin'
+    $plan = @{ Old=$old; New=$new; Original=@('Sable.exe'); Files=@('Sable.exe'); Links=@() }
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Security }
+    [IO.File]::WriteAllBytes($journal, [Security.Cryptography.ProtectedData]::Protect(
+        [Text.Encoding]::UTF8.GetBytes(($plan | ConvertTo-Json)),
+        [Text.Encoding]::UTF8.GetBytes($journal.ToUpperInvariant()),
+        [Security.Cryptography.DataProtectionScope]::CurrentUser))
+    $recovered = & $installer -InstallDir $old -SableAction version
+    $previousVersion = [version][Diagnostics.FileVersionInfo]::GetVersionInfo("$old\Sable.exe").FileVersion
+    Assert-Installer ($recovered -like "Sable v$($previousVersion.ToString(3))*" -and ![IO.Directory]::Exists($new) -and
+        [IO.File]::ReadAllText("$old\untouched.txt") -eq 'keep this file') 'recovered an interrupted folder move and partial replacement'
     # Exercise the pasted one-liner in an isolated scope using a disposable Documents location.
-    $text = [IO.File]::ReadAllText($installer).Replace("[Environment]::GetFolderPath('MyDocuments')", '$testRoot')
-    $text = $text.Replace("[Environment]::GetFolderPath('LocalApplicationData')", '$testRoot')
-    function Get-Process { param($Name,$ErrorAction) }
-    function Get-ItemProperty { param($LiteralPath,$Name,$ErrorAction) }
+    $script:startup = $null
+    [IO.File]::Delete((Join-Path $settingsRoot 'Sable\last-installation'))
+    $fresh = Join-Path $documentsRoot "Sable $tag"
     & { $text | Invoke-Expression }
     Assert-Installer (($launches -join ',') -eq 'explorer.exe,Sable.exe') 'first install opens Explorer and Sable exactly once'
-    Assert-Installer (![IO.File]::Exists("$fresh\update-notifications.enabled")) 'notifications default to off'
-    Push-Location $target
+    Assert-Installer (![IO.File]::Exists("$fresh\update-notifications.disabled")) 'automatic checks default to on'
+    Push-Location $updated
     try {
         Assert-Rejection { & { $text | Invoke-Expression } } 'multiple Sable folders'
-        $other = $text.Replace('$testRoot', '(Join-Path $testRoot "other")')
+        [IO.File]::Delete((Join-Path $settingsRoot 'Sable\last-installation'))
+        $other = $text.Replace('$documentsRoot', '(Join-Path $testRoot "other")')
         $detected = & { $other | Invoke-Expression }
-        Assert-Installer ($detected -match 'already up to date' -and $detected -match [regex]::Escape($target)) "detect portable copy in current folder ($detected)"
+        Assert-Installer ($detected -match 'already up to date' -and $detected -match [regex]::Escape($updated)) 'detect portable copy in current folder'
     } finally { Pop-Location }
-    & $installer -InstallDir $fresh -SableAction notify-on
-    Assert-Installer ([IO.File]::Exists("$fresh\update-notifications.enabled")) 'opt in'
     & $installer -InstallDir $fresh -SableAction notify-off
-    Assert-Installer (![IO.File]::Exists("$fresh\update-notifications.enabled")) 'opt out'
+    Assert-Installer ([IO.File]::Exists("$fresh\update-notifications.disabled")) 'opt out'
+    & $installer -InstallDir $fresh -SableAction notify-on
+    Assert-Installer (![IO.File]::Exists("$fresh\update-notifications.disabled")) 'opt in again'
     $unsafePackage = Join-Path $testRoot 'unsafe.zip'
     $bad = [IO.Compression.ZipFile]::Open($unsafePackage,'Create')
     try { [void]$bad.CreateEntry('Sable-data/vault.sable') } finally { $bad.Dispose() }

@@ -23,7 +23,6 @@ public partial class MainWindow : Window
     private readonly SessionPolicy session = new();
     private readonly DispatcherTimer heartbeat = new() { Interval = TimeSpan.FromSeconds(1) };
     private Forms.NotifyIcon? tray;
-    private readonly CancellationTokenSource updateChecks = new();
     private IntPtr handle;
     private bool quitting, busy, holdForPassword;
     private bool clearingEditors;
@@ -118,7 +117,6 @@ public partial class MainWindow : Window
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(ExitApp));
             tray.ContextMenuStrip = menu;
-            _ = UpdateNotifications.RunAsync(tray, updateChecks.Token);
         }
     }
     private IntPtr WindowMessage(IntPtr hwnd, int msg, IntPtr wp, IntPtr lp, ref bool handled)
@@ -212,6 +210,8 @@ public partial class MainWindow : Window
         if (session.IsUnlocked) Audit(AuditEvent.Locked);
         epoch++; session.Lock(); ResetLoginCopy(); armedDelete = null;
         heartbeat.Stop();
+        updatePromptHost = null;
+        updatePrompt = null;
         search = ""; searchVisible = false;
         sessionCancellation.Cancel(); sessionCancellation.Dispose(); sessionCancellation = new();
         EraseEditors(); Body.Content = null;
@@ -227,6 +227,7 @@ public partial class MainWindow : Window
         if (session.Expired(vault.Document!.Settings.SessionMinutes)) { ForceLock("Session expired"); return; }
         if (DateTimeOffset.UtcNow < nextMaintenance) return;
         nextMaintenance = DateTimeOffset.UtcNow.AddMinutes(1);
+        MaybeCheckForUpdate();
         try
         {
             if (vault.Document!.Settings.ExpireTrash && vault.Document.Items.Any(x => x.DeletedAt <= DateTimeOffset.UtcNow.AddDays(-vault.Document.Settings.TrashDays)))
@@ -358,8 +359,6 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (!quitting) { e.Cancel = true; Hide(); return; }
-        updateChecks.Cancel();
-        updateChecks.Dispose();
         typing?.Cancel();
         Audit(AuditEvent.Exited); heartbeat.Stop(); quickUnlock?.Dispose(); clipboard.Dispose(); vault.Dispose(); tray?.Dispose();
         RemoveClipboardFormatListener(handle); Native.UnregisterHotKey(handle, 71); Native.WTSUnRegisterSessionNotification(handle);
