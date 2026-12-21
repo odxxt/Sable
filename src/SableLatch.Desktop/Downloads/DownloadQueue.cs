@@ -77,6 +77,22 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
         }
     }
 
+    // A queue save or workspace cleanup may hold the lock. A visual refresh can
+    // skip a frame instead of blocking input on the UI thread.
+    internal bool TrySnapshot(out IReadOnlyList<DownloadJob> jobs, out string? error)
+    {
+        jobs = [];
+        error = null;
+        if (!Monitor.TryEnter(gate)) return false;
+        try
+        {
+            jobs = Jobs;
+            error = QueueError;
+            return true;
+        }
+        finally { Monitor.Exit(gate); }
+    }
+
     public string DefaultDirectory
     {
         get { lock (gate) return RequireQueue().Directory ?? WindowsDownloadsFolder.Get(); }
@@ -145,13 +161,13 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
         }
     }
 
-    public Task<DirectDownloadProbe> ProbeDirectAsync(Uri source, CancellationToken token)
+    public Task<DirectDownloadProbe> ProbeDirectAsync(Uri source, CancellationToken token, IProgress<string>? status = null)
     {
         lock (gate) _ = RequireQueue();
-        return direct.ProbeAsync(source, token);
+        return direct.ProbeAsync(source, token, status);
     }
 
-    public void EnqueueDirect(Uri source, string? expectedSha256 = null, string? name = null, bool allowHttp = false)
+    public Guid EnqueueDirect(Uri source, string? expectedSha256 = null, string? name = null, bool allowHttp = false)
     {
         source = DownloadNetwork.ParseUri(source.AbsoluteUri);
         RequireTransport(source, allowHttp);
@@ -159,27 +175,27 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
             (expectedSha256.Length != 64 || !expectedSha256.All(Uri.IsHexDigit)))
             throw new ArgumentException("Enter a SHA-256 checksum using 64 hexadecimal characters.");
         var title = DownloadFileName.Sanitize(name ?? Path.GetFileName(source.AbsolutePath));
-        Enqueue(new()
+        return Enqueue(new()
         {
             Kind = DownloadJobKind.Direct, Url = source.AbsoluteUri, Name = title,
             Destination = DefaultDirectory, Sha256 = string.IsNullOrWhiteSpace(expectedSha256) ? null : expectedSha256
         });
     }
 
-    public void EnqueueVideo(Uri source, string name, string qualityId, TimeSpan? from, TimeSpan? to, DownloadVideoMode mode)
+    public Guid EnqueueVideo(Uri source, string name, string qualityId, TimeSpan? from, TimeSpan? to, DownloadVideoMode mode)
     {
         source = DownloadNetwork.ParseUri(source.AbsoluteUri);
         RequireTransport(source, false);
         if ((from.HasValue != to.HasValue) || from < TimeSpan.Zero || (from.HasValue && to <= from))
             throw new ArgumentException("Choose valid From and To times.");
-        Enqueue(new()
+        return Enqueue(new()
         {
             Kind = DownloadJobKind.Video, Url = source.AbsoluteUri, Name = DownloadFileName.Sanitize(name),
             Destination = DefaultDirectory, QualityId = qualityId, From = from, To = to, Mode = mode
         });
     }
 
-    private void Enqueue(DownloadJob job)
+    private Guid Enqueue(DownloadJob job)
     {
         lock (gate)
         {
@@ -189,6 +205,7 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
             queue.Jobs.Add(job);
             try { Save(); } catch { queue.Jobs.Remove(job); throw; }
             Pump();
+            return job.Id;
         }
     }
 
@@ -432,6 +449,7 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
                 }
                 try
                 {
+                    if (result == DownloadJobState.Finished) state?.Jobs.Remove(job);
                     Save();
                     if (result == DownloadJobState.Finished) CleanupCompleted(job);
                 }
@@ -450,7 +468,7 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
 
     private void CleanupCompleted(DownloadJob job)
     {
-        // Only retire the partial completion record after the queue has recorded the final file.
+        // Only retire the partial completion record after the queue has persisted completion.
         try
         {
             if (job.Kind == DownloadJobKind.Direct)
@@ -558,6 +576,7 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
                 job.Speed = 0;
                 job.Stage = null;
             }
+            loaded.Jobs.RemoveAll(job => job.State == DownloadJobState.Finished);
             return loaded;
         }
         finally { CryptographicOperations.ZeroMemory(plaintext); }

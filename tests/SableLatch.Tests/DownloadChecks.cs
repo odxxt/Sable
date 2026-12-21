@@ -15,7 +15,14 @@ internal static class DownloadChecks
         using var fixture = new DownloadFixture(data);
         using var http = new HttpClient(fixture);
         using var engine = new DirectDownloadEngine(protector, http);
-        var probe = await engine.ProbeAsync(source, default);
+        var stages = new ProbeStages();
+        var probe = await engine.ProbeAsync(source, default, stages);
+        check(stages.Messages.Distinct().Count() >= 3 && stages.Messages.All(m => !m.Contains("resume-fixture")),
+            "File inspection reports changing stages without echoing a private link");
+        try { _ = await DownloadNetwork.ReadPreviewAsync(new Uri("https://127.0.0.1/thumb"), default); throw new InvalidOperationException(); }
+        catch (ArgumentException) { check(true, "Thumbnail fetch rejects private destinations before connecting"); }
+        check(await DownloadNetwork.ReadPreviewAsync(new Uri("http://example.com/thumb"), default) == null,
+            "Preview requests require secure transport");
         check(probe == new DirectDownloadProbe("fixture.bin", data.LongLength, true), "Direct download probe reports the filename, size and strong validator");
 
         var requested = new DirectDownloadRequest(Guid.NewGuid(), source, Path.Combine(directory, "resume.bin"),
@@ -148,6 +155,12 @@ internal static class DownloadChecks
         catch (InvalidDataException) { }
         check(DownloadFileName.Sanitize("CON.txt") == "_CON.txt" && DownloadFileName.Sanitize("entry:tag/one") == "entry_tag_one",
             "Direct downloads reject HTTPS downgrades and normalize filename hazards");
+    }
+
+    private sealed class ProbeStages : IProgress<string>
+    {
+        public List<string> Messages { get; } = [];
+        public void Report(string value) => Messages.Add(value);
     }
 
     private sealed class InlineProgress(Action<DirectDownloadProgress> report) : IProgress<DirectDownloadProgress>

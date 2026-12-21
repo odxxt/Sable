@@ -7,7 +7,10 @@ using Microsoft.Win32.SafeHandles;
 
 namespace SableLatch.Core.Downloads;
 
-public sealed record DirectDownloadProbe(string SuggestedFileName, long? Length, bool SupportsResume);
+public sealed record DirectDownloadProbe(string SuggestedFileName, long? Length, bool SupportsResume)
+{
+    public Uri? PreviewImage { get; init; }
+}
 public sealed record DirectDownloadRequest(Guid JobId, Uri Url, string OutputPath, bool Restart = false, string? Sha256 = null,
     bool RetainCompletion = false);
 public sealed record DirectDownloadProgress(long BytesReceived, long? TotalBytes, double BytesPerSecond, int Connections);
@@ -66,13 +69,19 @@ public sealed class DirectDownloadEngine : IDisposable
         if (ownsClient) http.Dispose();
     }
 
-    public async Task<DirectDownloadProbe> ProbeAsync(Uri uri, CancellationToken token)
+    public async Task<DirectDownloadProbe> ProbeAsync(Uri uri, CancellationToken token, IProgress<string>? status = null)
     {
-        using var initial = await OpenInitialAsync(uri, token).ConfigureAwait(false);
+        status?.Report("Contacting the file server…");
+        using var initial = await OpenInitialAsync(uri, token, status).ConfigureAwait(false);
+        status?.Report("Reading the file name and size…");
         var headers = initial.Response.Content.Headers;
         var name = headers.ContentDisposition?.FileNameStar ?? headers.ContentDisposition?.FileName ??
             Uri.UnescapeDataString(initial.Address.Segments.LastOrDefault() ?? "download");
-        return new(DownloadFileName.Sanitize(name.Trim('"')), initial.Length, initial.ETag != null);
+        return new(DownloadFileName.Sanitize(name.Trim('"')), initial.Length, initial.ETag != null)
+        {
+            PreviewImage = initial.Address.Scheme == "https" && initial.Length is > 0 and <= 524288 &&
+                headers.ContentType?.MediaType is "image/png" or "image/jpeg" ? initial.Address : null
+        };
     }
 
     public void Discard(DirectDownloadRequest request)
@@ -136,9 +145,10 @@ public sealed class DirectDownloadEngine : IDisposable
     private static FileStream OpenPart(JobPaths paths, FileMode mode) =>
         new(paths.Part, mode, FileAccess.ReadWrite, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.RandomAccess);
 
-    private async Task<InitialResponse> OpenInitialAsync(Uri source, CancellationToken token)
+    private async Task<InitialResponse> OpenInitialAsync(Uri source, CancellationToken token, IProgress<string>? status = null)
     {
-        var first = await SendAsync(source, new ByteRange(0, 1), null, token).ConfigureAwait(false);
+        var first = await SendAsync(source, new ByteRange(0, 1), null, token, status).ConfigureAwait(false);
+        status?.Report("Checking resume support…");
         try
         {
             CheckStatus(first.Response, allowProbeFallback: true);
@@ -163,7 +173,8 @@ public sealed class DirectDownloadEngine : IDisposable
         first.Response.Dispose();
 
         // Some servers honor Range but omit a strong validator. A complete GET still works.
-        var full = await SendAsync(source, null, null, token).ConfigureAwait(false);
+        status?.Report("Checking the full file response…");
+        var full = await SendAsync(source, null, null, token, status).ConfigureAwait(false);
         try
         {
             CheckStatus(full.Response);
@@ -179,7 +190,7 @@ public sealed class DirectDownloadEngine : IDisposable
         return new(response, address, response.Content.Headers.ContentLength, null);
     }
 
-    private async Task<(HttpResponseMessage Response, Uri Address)> SendAsync(Uri address, ByteRange? range, string? etag, CancellationToken token)
+    private async Task<(HttpResponseMessage Response, Uri Address)> SendAsync(Uri address, ByteRange? range, string? etag, CancellationToken token, IProgress<string>? status = null)
     {
         address = DownloadNetwork.Validate(address);
         for (var redirects = 0; redirects <= 5; redirects++)
@@ -206,6 +217,7 @@ public sealed class DirectDownloadEngine : IDisposable
                     throw new InvalidDataException("The download server supplied an invalid redirect.");
                 if (address.Scheme == "https" && target.Scheme != "https")
                     throw new InvalidDataException("The server tried to redirect this secure download to an insecure address.");
+                status?.Report("Following a server redirect…");
                 address = DownloadNetwork.Validate(target);
             }
         }

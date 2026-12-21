@@ -17,8 +17,12 @@ internal sealed class DownloadVideoProxy : IAsyncDisposable
     private readonly Task acceptLoop;
     private int nextSession;
 
-    internal DownloadVideoProxy()
+    private readonly IProgress<string>? inspection;
+    private int connected;
+
+    internal DownloadVideoProxy(IProgress<string>? inspection = null)
     {
+        this.inspection = inspection;
         listener.Server.ExclusiveAddressUse = true;
         listener.Start(backlog: 12);
         Address = $"http://sable:{secret}@127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
@@ -85,6 +89,13 @@ internal sealed class DownloadVideoProxy : IAsyncDisposable
                 }
                 var addresses = await Dns.GetHostAddressesAsync(host, timeout.Token).ConfigureAwait(false);
                 using var target = await ConnectAsync(addresses, timeout.Token).ConfigureAwait(false);
+                if (inspection != null)
+                {
+                    if (Interlocked.Increment(ref connected) == 1) inspection.Report("Reading the video page…");
+                    else if (host.EndsWith(".googlevideo.com", StringComparison.Ordinal) || host.EndsWith(".vimeocdn.com", StringComparison.Ordinal))
+                        inspection.Report("Checking media streams…");
+                    else inspection.Report("Fetching video information…");
+                }
                 await RespondAsync(input, "200 Connection Established", timeout.Token).ConfigureAwait(false);
                 using var ioStop = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 var output = target.GetStream();

@@ -114,6 +114,8 @@ public partial class MainWindow : Window
             typeTray = new Forms.ToolStripMenuItem("Type clipboard", null, (_, _) => Dispatcher.Invoke(() => { if (TrayTypePackage is { } package) StartTypeClipboard(package); }));
             menu.Items.Add(typeTray); menu.Opening += (_, _) => { typeTray.Visible = TrayTypePackage is not null; };
             typeTray.Visible = TrayTypePackage is not null;
+            var downloadsTray = menu.Items.Add("Sable Downloads", null, (_, _) => Dispatcher.Invoke(OpenDownloadsFromTray));
+            menu.Opening += (_, _) => downloadsTray.Visible = downloadsTrayAvailable;
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(ExitApp));
             tray.ContextMenuStrip = menu;
@@ -207,6 +209,7 @@ public partial class MainWindow : Window
     private void ForceLock(string reason)
     {
         typing?.Cancel();
+        openDownloadsOnUnlock = false;
         downloadQueue?.Lock();
         if (session.IsUnlocked) Audit(AuditEvent.Locked);
         epoch++; session.Lock(); ResetLoginCopy(); armedDelete = null;

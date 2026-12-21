@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup><Content Include="..\..\docs\BOUNCYCASTLE-LICENSE.md" Link="BOUNCYCASTLE-LICENSE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\modules\samples\downloads\manifest.json" LogicalName="Sable.Modules.downloads.json" />
     <EmbeddedResource Include="..\..\modules\publisher.pub" LogicalName="SableLatch.Modules.publisher.pub" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">

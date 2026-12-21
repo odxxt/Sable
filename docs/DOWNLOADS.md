@@ -1,10 +1,16 @@
 # Sable Downloads
 
-In a Downloads-capable build, open **Settings → Plugins & modules → Sable Downloads**. Select **Install tools and enable** to verify and install the pinned Windows x64 video tools. Open **New entry → Extras → Sable Downloads** to use the queue in Sable's panel. The module is enabled per vault. The video tools are shared by Sable vaults under the same Windows account.
+Open **Settings → Plugins & modules → GitHub catalog → Sable Downloads** and select **Install tools and enable**. The local preview includes the Downloads descriptor, so it can appear in the catalog before publication. Tool installation requires internet access. If you already enabled Downloads, it appears under **Installed**. You can disable it, verify the tools, or uninstall it there. Enablement is per vault and tools are shared under the same Windows account.
+
+Under **New entry → Extras → Sable Downloads**, give the launcher a name and select **Save entry**, or use **Open Downloads** once. The entry contains no source link. You can also right-click the tray icon and choose **Sable Downloads**. If locked, unlock first. The tray remembers visibility after the first unlock with this build.
+
+Double-click the link box to paste, or type or paste normally. **Check link** detects the source. The single status line shows progress and elapsed time. Supported videos and small HTTPS JPEG/PNG images can show a thumbnail. Other files use a file-type badge. Previews are optional, kept in memory, and cleared when you leave the panel.
+
+Select **Queue** above the bottom action to slide the queue over your current link. Select it again to return. Stop, restart, and removal confirmations replace the same button. **Keep** cancels the change. Finished jobs leave the queue automatically. Files remain at the chosen destination.
 
 ## Direct files
 
-Paste a link explicitly, choose **File**, and select **Check link**. Sable displays the name, available size, and destination. Select **Add download** to queue it. Expand **Verify a checksum** if you have a SHA-256 value from a trusted publisher.
+Check a direct file link. Sable displays the name, available size, and destination. Select **Add download** to queue it. Expand **Verify a checksum** if you have a SHA-256 value from a trusted publisher.
 
 Sable supports public HTTP and HTTPS links. HTTPS is preferred. Plain HTTP requires confirmation. The downloader verifies redirects and blocks local and private destinations. It uses one connection for small files and when safe byte ranges are unavailable. Large, resumable files can use several connections and slow down when the server throttles them.
 
@@ -12,7 +18,7 @@ Sable supports public HTTP and HTTPS links. HTTPS is preferred. Plain HTTP requi
 
 ## Clips and audio
 
-Choose **Video or audio**, check a supported public YouTube or Vimeo link, then pick from the available quality and output choices. **Trim** shows two handles and editable **From** and **To** times. Sable's video tools do all processing locally.
+Check a public YouTube or Vimeo video link. Choose **Video**, **MP3**, or **Original audio** where available. The video quality slider snaps to supported resolutions and **Best available**. **Trim** shows two handles and editable whole-second **From** and **To** times. The final tick includes the last fraction of a second. Switch between **Fast cut** and **Exact cut** for trimmed video. Sable's video tools do all processing locally.
 
 | Choice | What to expect |
 | --- | --- |

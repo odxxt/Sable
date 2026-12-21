@@ -39,7 +39,8 @@ internal static class DownloadQueueChecks
 
             queue.SetUnlocked(id, isEnabled: true);
             await server.SecondStarted.Task.WaitAsync(TimeSpan.FromSeconds(6));
-            await Until(() => queue.Jobs.Count(j => j.State == DownloadJobState.Finished) == 2);
+            await Until(() => queue.Jobs.Count == 0);
+            check(File.Exists(Path.Combine(destination, "second.txt")), "Finished downloads leave the queue automatically");
             var stateName = Path.Combine(vault, $"downloads-{id:N}.state");
             check(!Encoding.UTF8.GetString(File.ReadAllBytes(stateName)).Contains("private-fixture", StringComparison.Ordinal),
                 "The persisted queue protects source URLs on disk");
@@ -49,13 +50,11 @@ internal static class DownloadQueueChecks
         using (var reopened = new DownloadQueue(vault, cache, device, engine))
         {
             reopened.SetUnlocked(id, isEnabled: true);
-            check(reopened.Jobs.Count == 2 && reopened.Jobs.All(j => j.State == DownloadJobState.Finished) &&
-                reopened.DefaultDirectory == destination, "Completed jobs and destination reload after exit");
-            var first = reopened.Jobs.First(x => x.Name == "first.txt");
-            reopened.Remove(first.Id);
+            check(reopened.Jobs.Count == 0 && reopened.DefaultDirectory == destination,
+                "Finished jobs stay out of the queue after exit and the destination is retained");
             var freed = reopened.ClearUnusedCache();
-            check(freed == 0 && File.Exists(Path.Combine(destination, first.Name)),
-                "Removing history and clearing cache leave completed outputs alone");
+            check(freed == 0 && File.Exists(Path.Combine(destination, "first.txt")),
+                "Retiring jobs and clearing cache leave completed outputs alone");
             reopened.Lock();
             check(reopened.Jobs.Count == 0, "Lock hides a restored queue");
             reopened.SetUnlocked(id, isEnabled: true);

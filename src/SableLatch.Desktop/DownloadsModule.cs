@@ -15,26 +15,89 @@ public partial class MainWindow
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sable", "Downloads"),
         new WindowsDeviceProtector());
 
-    private bool DownloadsEnabled => !App.PreviewMode && vault.IsUnlocked &&
+    // This preview ships its descriptor in the app. External archives still require
+    // the publisher signature and pass through the normal module store.
+    private static readonly Lazy<ModulePackage> BundledDownloads = new(() =>
+    {
+        var bytes = ModuleTrust.Resource("downloads.json");
+        var manifest = Codec.Decode<ModuleManifest>(bytes);
+        manifest.Validate();
+        if (manifest.Id != DownloadsModuleId || manifest.Handler != "downloads")
+            throw new InvalidDataException("Invalid built-in Downloads descriptor.");
+        return new(manifest, [], Convert.ToHexString(SHA256.HashData(bytes)), false);
+    });
+
+    private bool DownloadsInstalled => !App.PreviewMode && vault.IsUnlocked &&
         vault.Document!.ExtensionSettings.TryGetValue(DownloadsModuleId, out var value) && value.ValueKind == JsonValueKind.True;
+    private bool DownloadsEnabled => DownloadsInstalled &&
+        !vault.Document!.Settings.DisabledModules.Contains("module." + DownloadsModuleId);
+    // Only a visibility hint for cold starts. The vault setting always gates access.
+    private static string DownloadTrayHint => Path.Combine(App.DataDirectory, "downloads-tray.enabled");
+    private bool downloadsTrayAvailable = !App.PreviewMode && File.Exists(DownloadTrayHint);
+    private void SyncDownloadsTray()
+    {
+        if (App.PreviewMode) return;
+        downloadsTrayAvailable = DownloadsEnabled;
+        try
+        {
+            if (downloadsTrayAvailable)
+            {
+                if (!File.Exists(DownloadTrayHint))
+                    using (new FileStream(DownloadTrayHint, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            }
+            else if (File.Exists(DownloadTrayHint) && new FileInfo(DownloadTrayHint).Length == 0)
+                File.Delete(DownloadTrayHint);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+    private bool openDownloadsOnUnlock;
+
+    private void OpenDownloadsFromTray()
+    {
+        if (busy || modalDepth > 0 || !downloadsTrayAvailable) return;
+        OpenPanel();
+        if (!vault.IsUnlocked) { openDownloadsOnUnlock = true; return; }
+        if (DownloadsEnabled && screen != "downloads") NavigateSettings(ShowDownloads);
+    }
 
     private void SyncDownloadsSession()
     {
+        if (DownloadsInstalled != installedModules.Any(p => p.Manifest.Handler == "downloads"))
+            ReloadModuleProviders();
+        SyncDownloadsTray();
         if (DownloadsEnabled) Downloads.SetUnlocked(vault.VaultId, isEnabled: true);
         else downloadQueue?.Disable();
     }
 
-    private void AddDownloadsModule(StackPanel panel)
+    private FrameworkElement BuildDownloadsFields(DeclarativeProvider provider, VaultItem? existing, Action<VaultItem> save)
     {
-        if (App.PreviewMode) return;
-        panel.Children.Add(Button(DownloadsEnabled ? "Sable Downloads  ✓" : "Sable Downloads  ›",
-            () => { if (DownloadsEnabled) ShowDownloadSettings(); else ReviewDownloadsEnable(); }));
+        var stack = new StackPanel();
+        var label = Input(stack, "Name", existing?.Label ?? (editorSharedLabel.Length > 0 ? editorSharedLabel : provider.Descriptor.Name));
+        stack.Children.Add(Text("Open the Downloads queue from this entry. Links stay out of the entry.", 12, true));
+        if (existing is null) stack.Children.Add(Button("Open Downloads", ShowDownloads));
+        VaultItem Capture()
+        {
+            var item = existing == null ? new VaultItem { ContentType = provider.Descriptor.Id, FolderId = folder,
+                Order = vault.Document!.Items.Count, Payload = JsonSerializer.SerializeToElement(new { }) } : Codec.Clone(existing);
+            item.Label = label.Text.Trim();
+            item.ModuleSchema = provider.Package.Manifest.SchemaFingerprint();
+            return item;
+        }
+        captureEditorDraft = Capture;
+        PageAction(Button("Save entry", () =>
+        {
+            if (label.Text.Trim().Length is < 1 or > 300) { RejectInput(label, "Use a name from 1 to 300 characters."); return; }
+            save(Capture());
+        }, true));
+        return stack;
     }
 
-    private void ReviewDownloadsEnable(ModulePackage? package = null)
+    private void ReviewDownloadsEnable(ModulePackage package)
     {
         if (!vault.IsUnlocked || App.PreviewMode) return;
-        var stack = Form("Sable Downloads", "", "downloads-enable", parent: ShowModules, compact: true);
+        var stack = Form(DownloadsInstalled ? "Update module" : "Install module", "", "downloads-enable", parent: ShowModules);
+        stack.Children.Add(Text(package.Manifest.Name, 17));
+        stack.Children.Add(Text($"Sable · {package.Manifest.Version}" + (package.Official ? " · Verified Sable module" : " · Included with Sable"), 11, true));
         stack.Children.Add(Text("Download files or save video clips and audio from supported sites.", 12));
         stack.Children.Add(Text($"Enabling installs yt-dlp, FFmpeg and Deno from their verified sources. Download size is about {Math.Ceiling(DownloadVideoTools.DownloadBytes / (1024d * 1024))} MiB.", 11, true));
         stack.Children.Add(Text("Only links you submit are sent to their source. Downloaded and partial files are outside the encrypted vault.", 11, true));
@@ -73,11 +136,17 @@ public partial class MainWindow
                 });
                 await Downloads.Tools.InstallAsync(progress, token.Token);
                 if (!Current() || token.IsCancellationRequested) return;
-                if (package != null) { modules.Install(package); ReloadModules(); }
-                if (!Change(d => d.ExtensionSettings[DownloadsModuleId] = JsonSerializer.SerializeToElement(true))) return;
+                if (package.Official) modules.Install(package);
+                if (!Change(d =>
+                {
+                    d.ExtensionSettings[DownloadsModuleId] = JsonSerializer.SerializeToElement(true);
+                    d.Settings.DisabledModules.Remove(package.Manifest.ContentType);
+                })) return;
+                ReloadModuleProviders();
                 SyncDownloadsSession();
                 Audit(AuditEvent.ModuleInstalled);
-                ShowDownloads();
+                ShowModules();
+                SetStatus("Sable Downloads enabled");
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
@@ -96,14 +165,23 @@ public partial class MainWindow
         pageSubmit = null;
     }
 
-    private void DisableDownloads()
+    private void UninstallDownloads(ModulePackage package)
     {
-        if (!DownloadsEnabled) return;
-        if (!Change(d => d.ExtensionSettings.Remove(DownloadsModuleId))) return;
-        downloadQueue?.Disable();
-        Audit(AuditEvent.ModuleRemoved);
-        ShowModules();
-        SetStatus("Sable Downloads disabled");
+        if (!DownloadsInstalled) return;
+        try
+        {
+            if (package.Official) modules.Remove(package);
+            if (!Change(d =>
+            {
+                d.ExtensionSettings.Remove(DownloadsModuleId);
+                d.Settings.DisabledModules.Remove(package.Manifest.ContentType);
+            })) return;
+            SyncDownloadsSession();
+            Audit(AuditEvent.ModuleRemoved);
+            ShowModules();
+            SetStatus("Module removed · entries and files preserved");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowError("The module could not be removed."); }
     }
 
     private async Task<bool> PrepareDownloadsForExitAsync()

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Windows.Media.Animation;
 using System.Globalization;
 using System.Net.Http;
 using System.Runtime.InteropServices;
@@ -16,83 +16,160 @@ public partial class MainWindow
         if (!vault.IsUnlocked || !DownloadsEnabled) return;
         var settings = Button("\uE713", () => ShowDownloadSettings(ShowDownloads));
         settings.Style = (Style)FindResource("IconButton");
+        settings.Width = settings.Height = 32;
+        settings.Margin = new Thickness(0);
+        settings.HorizontalContentAlignment = HorizontalAlignment.Center;
+        settings.VerticalContentAlignment = VerticalAlignment.Center;
         settings.ToolTip = "Download settings";
         AutomationProperties.SetName(settings, "Download settings");
         var stack = Form("Downloads", mode: "downloads", parent: ShowList, accessory: settings, compact: true);
-        var page = Body.Content;
+        var page = (Grid)Body.Content;
+        var editor = page.Children.OfType<ScrollViewer>().Single();
+        SmoothScrolling.UseShortWheelMotion(editor);
         bool Current() => vault.IsUnlocked && DownloadsEnabled && ReferenceEquals(Body.Content, page);
-
-        stack.Children.Add(InputCaption("Download link"));
-        var inputRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var caption = InputCaption("Download link");
+        var hint = Text("Double-click to paste", 11, true);
+        hint.HorizontalAlignment = HorizontalAlignment.Right;
+        stack.Children.Add(new Grid { Children = { caption, hint } });
         var link = DownloadLinkInput("Download link");
-        var paste = Button("Paste", () =>
-        {
-            if (!Current()) return;
-            try
-            {
-                var text = Clipboard.GetText().Trim();
-                if (text.Length > link.MaxLength) { ShowError("Paste a single download link."); return; }
-                link.Text = text;
-                link.Focus();
-                link.CaretIndex = text.Length;
-            }
-            catch (ExternalException) { ShowError("The clipboard is busy. Try again."); }
-        });
-        paste.Margin = new Thickness(5, 0, 0, 0);
-        DockPanel.SetDock(paste, Dock.Right);
-        inputRow.Children.Add(paste);
-        inputRow.Children.Add(link);
-        stack.Children.Add(inputRow);
-
-        var kind = SelectControl("Download type", ["Auto", "File", "Video or audio"], "Auto");
-        kind.Margin = new Thickness(0, 0, 0, 8);
-        stack.Children.Add(kind);
-        var notice = Text("", 11, true);
-        notice.Visibility = Visibility.Collapsed;
+        link.Margin = new Thickness(0, 0, 0, 6);
+        stack.Children.Add(link);
+        var notice = new DownloadStatusLine((Brush)FindResource("Muted"));
         stack.Children.Add(notice);
-
         var review = new StackPanel();
         stack.Children.Add(review);
         var queueMessage = Text("", 11, true);
-        stack.Children.Add(queueMessage);
-        stack.Children.Add(Text("Queue", 13));
-        var queueHost = new StackPanel();
-        stack.Children.Add(queueHost);
-        var cards = new Dictionary<Guid, DownloadQueueRow>();
-        var empty = Text("Your downloads will appear here.", 11, true);
+        var queueHost = new StackPanel { Margin = new Thickness(4, 4, 4, 0) };
+        var empty = Text("No pending downloads.", 11, true);
+        queueHost.Children.Add(queueMessage);
         queueHost.Children.Add(empty);
-
+        var cards = new Dictionary<Guid, DownloadQueueRow>();
+        var slide = new TranslateTransform();
+        var drawer = new ScrollViewer
+        {
+            Content = queueHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            RenderTransform = slide, Background = Brushes.Transparent
+        };
+        SmoothScrolling.UseShortWheelMotion(drawer);
+        var overlay = new Grid { ClipToBounds = true, Visibility = Visibility.Collapsed, Children = { drawer } };
+        Grid.SetRow(overlay, 2);
+        page.Children.Add(overlay);
+        var expanded = false;
+        var toggle = Button("", () => { });
+        toggle.Margin = new Thickness(0);
+        toggle.Padding = new Thickness(5, 5, 6, 5);
+        toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        var arrow = new TextBlock { FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 10,
+            Text = "\uE70E", Width = 20, VerticalAlignment = VerticalAlignment.Center };
+        var summary = Text("", 11, true);
+        summary.Margin = new Thickness(0);
+        summary.TextWrapping = TextWrapping.NoWrap;
+        summary.TextTrimming = TextTrimming.CharacterEllipsis;
+        summary.HorizontalAlignment = HorizontalAlignment.Right;
+        var heading = Text("Queue", 12);
+        heading.Margin = new Thickness(0, 0, 10, 0);
+        toggle.Content = new DockPanel { Children = { arrow, heading, summary } };
+        var thumbnails = new Dictionary<Guid, ImageSource>();
+        Border? preview = null;
+        CancellationTokenSource? imageRequest = null;
+        var elapsed = new System.Diagnostics.Stopwatch();
+        var stage = "";
+        var lastSeconds = -1;
         CancellationTokenSource? inspecting = null;
         Uri? reviewedSource = null;
         Uri? allowedHttp = null;
         string? fileName = null;
         TextBox? checksum = null;
         Func<DownloadVideoSelection?>? videoSelection = null;
-        var primary = Button("Check link", () => { }, true);
+        var currentLabel = "Check link";
+        var primary = Button(currentLabel, () => { }, true);
+        void SetLabel(string value)
+        {
+            currentLabel = value;
+            if (!expanded) primary.Content = value;
+        }
+        toggle.Click += (_, _) => SetQueueOpen(!expanded);
         primary.Click += async (_, _) => await Submit();
         PageAction(primary);
+        pageFooter!.Content = null;
+        pageFooter.Content = new StackPanel { Children = { toggle, primary } };
+
+        void SetQueueOpen(bool open)
+        {
+            if (expanded == open) return;
+            expanded = open;
+            primary.Content = open ? "Back to link" : currentLabel;
+            primary.IsEnabled = open || inspecting == null;
+            arrow.Text = open ? "\uE70D" : "\uE70E";
+            AutomationProperties.SetName(toggle, open ? "Collapse queue" : "Expand queue");
+            var height = editor.ActualHeight;
+            var from = overlay.Visibility == Visibility.Visible ? slide.Y : height;
+            overlay.Visibility = Visibility.Visible;
+            overlay.IsEnabled = open;
+            editor.IsEnabled = !open;
+            var opacity = editor.Opacity;
+            var targetY = open ? 0 : height;
+            var targetOpacity = open ? 0 : 1;
+            slide.Y = targetY;
+            editor.Opacity = targetOpacity;
+            if (height > 0 && SystemParameters.ClientAreaAnimation)
+            {
+                var animation = DownloadMotion(from, targetY, 170);
+                animation.Completed += (_, _) => { if (!expanded && !open) overlay.Visibility = Visibility.Collapsed; };
+                slide.BeginAnimation(TranslateTransform.YProperty, animation);
+                editor.BeginAnimation(OpacityProperty, DownloadMotion(opacity, targetOpacity, 130));
+            }
+            else if (!open) overlay.Visibility = Visibility.Collapsed;
+            if (open) Refresh();
+            else foreach (var card in cards.Values) card.CancelConfirmation?.Invoke();
+        }
 
         void ShowNotice(string message)
         {
-            notice.Text = message;
-            notice.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            elapsed.Reset();
+            notice.Display(message);
+        }
+
+        void ShowStage(string message)
+        {
+            stage = message;
+            lastSeconds = (int)elapsed.Elapsed.TotalSeconds;
+            notice.Display(stage + (lastSeconds < 2 ? "" : $"  ·  {lastSeconds}s"), true);
+        }
+
+        async Task PreviewAsync(Uri? uri, Border target)
+        {
+            if (uri == null) return;
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(sessionCancellation.Token);
+            imageRequest = request;
+            try
+            {
+                var image = await LoadThumbnailAsync(uri, request.Token);
+                if (Current() && !request.IsCancellationRequested && image != null && preview == target)
+                    PaintThumbnail(target, image);
+            }
+            finally { if (imageRequest == request) imageRequest = null; }
         }
 
         void ClearReview()
         {
             inspecting?.Cancel();
+            inspecting = null;
+            imageRequest?.Cancel();
+            preview = null;
             reviewedSource = allowedHttp = null;
             fileName = null;
             checksum = null;
             videoSelection = null;
             review.Children.Clear();
-            primary.Content = "Check link";
+            SetLabel("Check link");
             primary.IsEnabled = true;
             if (Current()) ShowNotice("");
         }
 
         link.TextChanged += (_, _) => ClearReview();
-        kind.SelectionChanged += (_, _) => ClearReview();
+        AutomationProperties.SetName(toggle, "Expand queue");
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
         timer.Tick += (_, _) => Refresh();
         stack.IsVisibleChanged += (_, _) =>
@@ -103,6 +180,8 @@ public partial class MainWindow
         stack.Unloaded += (_, _) =>
         {
             timer.Stop();
+            imageRequest?.Cancel();
+            thumbnails.Clear();
             inspecting?.Cancel();
             queueHost.Children.Clear();
             cards.Clear();
@@ -115,8 +194,19 @@ public partial class MainWindow
         void Refresh()
         {
             if (!Current()) return;
-            var jobs = Downloads.Jobs;
-            queueMessage.Text = Downloads.QueueError ?? "";
+            if (elapsed.IsRunning && (int)elapsed.Elapsed.TotalSeconds != lastSeconds) ShowStage(stage);
+            if (!Downloads.TrySnapshot(out var jobs, out var queueError)) return;
+            var active = jobs.FirstOrDefault(job => job.State == DownloadJobState.Downloading);
+            var percent = active?.Fraction ?? (active is { Total: > 0 } ? (double)active.Received / active.Total : null);
+            var count = jobs.Count == 1 ? "1 job" : $"{jobs.Count} jobs";
+            var status = queueError != null ? "Check queue" : jobs.Count == 0 ? "Empty" :
+                count + (percent is double p ? $"  ·  {Math.Clamp(p, 0, 1):P0}" : active != null ? "  ·  Downloading" :
+                jobs.Any(j => j.State is DownloadJobState.Failed or DownloadJobState.RestartRequired) ? "  ·  Needs attention" : "");
+            if (summary.Text != status) summary.Text = status;
+            if (thumbnails.Count != 0)
+                foreach (var id in thumbnails.Keys.Where(id => !jobs.Any(job => job.Id == id)).ToArray()) thumbnails.Remove(id);
+            if (!expanded && cards.Count == 0) return;
+            queueMessage.Text = queueError ?? "";
             queueMessage.Visibility = string.IsNullOrEmpty(queueMessage.Text) ? Visibility.Collapsed : Visibility.Visible;
             empty.Visibility = jobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             var ids = jobs.Select(job => job.Id).ToHashSet();
@@ -126,55 +216,59 @@ public partial class MainWindow
                 queueHost.Children.Remove(cards[id].Container);
                 cards.Remove(id);
             }
+            if (!expanded) return;
             for (var index = 0; index < jobs.Count; index++)
             {
                 var job = jobs[index];
                 if (!cards.TryGetValue(job.Id, out var card))
                 {
                     card = CreateDownloadRow(job, Current, Refresh);
+                    if (thumbnails.TryGetValue(job.Id, out var image)) PaintThumbnail(card.Preview, image);
                     cards.Add(job.Id, card);
                 }
                 var currentIndex = queueHost.Children.IndexOf(card.Container);
-                if (currentIndex != index + 1)
+                if (currentIndex != index + 2)
                 {
                     if (currentIndex >= 0) queueHost.Children.RemoveAt(currentIndex);
-                    queueHost.Children.Insert(index + 1, card.Container);
+                    queueHost.Children.Insert(index + 2, card.Container);
                 }
-                UpdateDownloadRow(card, job);
+                if (card.PreviousState == null || card.Job != job) UpdateDownloadRow(card, job);
             }
         }
 
         async Task Submit()
         {
-            if (!Current() || inspecting != null) return;
+            if (!Current()) return;
+            if (expanded) { SetQueueOpen(false); return; }
+            if (inspecting != null) return;
             if (!TryDownloadLink(link.Text, out var source))
             {
                 ShowNotice("Enter a complete HTTPS or HTTP link.");
                 link.Focus();
                 return;
             }
-            var video = Equals(kind.SelectedItem, "Video or audio") ||
-                Equals(kind.SelectedItem, "Auto") && DownloadVideoEngine.Supports(source);
-            if (video && source.Scheme != Uri.UriSchemeHttps)
+            var video = DownloadVideoEngine.Supports(source);
+            if (!video && source.IdnHost is "youtube.com" or "www.youtube.com" or "m.youtube.com" or "youtu.be" or "vimeo.com" or "www.vimeo.com" or "player.vimeo.com")
             {
-                ShowNotice("Video links require HTTPS.");
+                ShowNotice("Use an HTTPS link to a public YouTube or Vimeo video.");
                 return;
             }
             if (source.Scheme == Uri.UriSchemeHttp && allowedHttp != source)
             {
                 allowedHttp = source;
                 ShowNotice("HTTP is unencrypted. Anyone on the network could read or change the file.");
-                primary.Content = "Continue over HTTP";
+                SetLabel("Continue over HTTP");
                 return;
             }
             if (source == reviewedSource)
             {
                 try
                 {
+                    Guid jobId;
                     if (video)
                     {
                         if (videoSelection?.Invoke() is not { } options) return;
-                        Downloads.EnqueueVideo(source, options.Name, options.QualityId, options.From, options.To, options.Mode);
+                        jobId = Downloads.EnqueueVideo(source, options.Name, options.QualityId, options.From, options.To, options.Mode);
                     }
                     else
                     {
@@ -185,8 +279,9 @@ public partial class MainWindow
                             checksum?.Focus();
                             return;
                         }
-                        Downloads.EnqueueDirect(source, string.IsNullOrEmpty(expected) ? null : expected, fileName, allowedHttp == source);
+                        jobId = Downloads.EnqueueDirect(source, string.IsNullOrEmpty(expected) ? null : expected, fileName, allowedHttp == source);
                     }
+                    if (preview?.Background is ImageBrush { ImageSource: { } image }) thumbnails[jobId] = image;
                     link.Clear();
                     ShowNotice("Added to the queue.");
                     Refresh();
@@ -202,31 +297,34 @@ public partial class MainWindow
             inspecting = cancel;
             primary.IsEnabled = false;
             review.Children.Clear();
-            ShowNotice(video ? "Reading video information…" : "Checking the file…");
+            elapsed.Restart();
+            ShowStage("Checking the link…");
+            var progress = new Progress<string>(message =>
+            {
+                if (Current() && inspecting == cancel && !cancel.IsCancellationRequested && message != stage) ShowStage(message);
+            });
             try
             {
                 if (video)
                 {
-                    if (!DownloadVideoEngine.Supports(source))
-                    {
-                        ShowNotice("Use a public YouTube or Vimeo video link.");
-                        return;
-                    }
                     if (!Downloads.Tools.IsInstalled)
                     {
                         ShowNotice("Video tools are missing. Open Plugins & modules to repair the Downloads setup.");
                         return;
                     }
-                    var info = await Downloads.Video.ProbeAsync(source, cancel.Token);
+                    var info = await Downloads.Video.ProbeAsync(source, cancel.Token, progress);
                     if (!Current() || cancel.IsCancellationRequested) return;
-                    videoSelection = BuildVideoDownloadReview(review, info, label => primary.Content = label);
+                    review.Children.Add(DownloadTitle(Text(info.Title, 13), out preview, true));
+                    _ = PreviewAsync(info.Thumbnail, preview);
+                    videoSelection = BuildVideoDownloadReview(review, info, SetLabel);
                 }
                 else
                 {
-                    var info = await Downloads.ProbeDirectAsync(source, cancel.Token);
+                    var info = await Downloads.ProbeDirectAsync(source, cancel.Token, progress);
                     if (!Current() || cancel.IsCancellationRequested) return;
                     fileName = info.SuggestedFileName;
-                    review.Children.Add(Text(fileName, 13));
+                    review.Children.Add(DownloadTitle(Text(fileName, 13), out preview, false, fileName));
+                    _ = PreviewAsync(info.PreviewImage, preview);
                     review.Children.Add(Text(info.Length is long size
                         ? FileSize(size) + (info.SupportsResume ? " · Can resume" : " · May need to restart")
                         : (info.SupportsResume ? "Can resume" : "File size unknown · May need to restart"), 11, true));
@@ -237,7 +335,7 @@ public partial class MainWindow
                     checksum.Margin = new Thickness(0, 0, 0, 3);
                     advanced.Content = checks;
                     review.Children.Add(advanced);
-                    primary.Content = "Add download";
+                    SetLabel("Add download");
                 }
                 var destination = Text("Save to " + Downloads.DefaultDirectory, 11, true);
                 destination.ToolTip = Downloads.DefaultDirectory;
@@ -251,14 +349,18 @@ public partial class MainWindow
                 if (Current() && !cancel.IsCancellationRequested)
                 {
                     review.Children.Clear();
-                    primary.Content = "Check link";
+                    SetLabel("Check link");
                     ShowNotice(video ? "Could not read this video. Check that the link is public and supported." : "Could not read this file. Check the link and try again.");
                 }
             }
             finally
             {
-                inspecting = null;
-                if (Current()) primary.IsEnabled = true;
+                if (inspecting == cancel)
+                {
+                    inspecting = null;
+                    elapsed.Reset();
+                    if (Current()) primary.IsEnabled = true;
+                }
             }
         }
     }
@@ -267,6 +369,22 @@ public partial class MainWindow
     {
         var input = InputControl(label, "");
         input.IsUndoEnabled = false;
+        input.ToolTip = "Double-click to paste a link";
+        input.PreviewMouseDoubleClick += (sender, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Left || !vault.IsUnlocked || !DownloadsEnabled) return;
+            e.Handled = true;
+            try
+            {
+                var text = Clipboard.GetText().Trim();
+                if (!TryDownloadLink(text, out _) || text.Any(char.IsWhiteSpace))
+                { ShowError("Copy a single HTTP or HTTPS link first."); return; }
+                input.Text = text;
+                input.Focus();
+                input.CaretIndex = text.Length;
+            }
+            catch (ExternalException) { ShowError("The clipboard is busy. Try again."); }
+        };
         input.MaxLength = 4096;
         input.Margin = new Thickness(0);
         return input;
@@ -296,7 +414,38 @@ public partial class MainWindow
     private static bool IsDownloadUiError(Exception error) => error is IOException or InvalidDataException or InvalidOperationException or ArgumentException
         or UnauthorizedAccessException or HttpRequestException or ExternalException or OperationCanceledException;
 
-    private void ShowDownloadSettings() => ShowDownloadSettings(ShowModules);
+    private void ShowDownloadsModuleSettings(ModulePackage package)
+    {
+        if (!DownloadsInstalled) return;
+        var stack = Form(package.Manifest.Name, "", "settings", parent: ShowModules);
+        stack.Children.Add(Text(package.Manifest.Version + (package.Official ? " · Verified Sable module" : " · Included with Sable"), 11, true));
+        var enabled = Check(stack, "Enabled", DownloadsEnabled);
+        stack.Children.Add(Text("Disabling stops active transfers. Saved entries, queue progress and completed files are kept.", 11, true));
+        if (DownloadsEnabled)
+        {
+            stack.Children.Add(Button("Open Downloads", () => NavigateSettings(ShowDownloads)));
+            stack.Children.Add(Button("Download settings", () => NavigateSettings(() => ShowDownloadSettings(() => ShowDownloadsModuleSettings(package)))));
+            stack.Children.Add(Button("Verify video tools", () => NavigateSettings(() => ReviewDownloadsEnable(package))));
+        }
+        var uninstall = Button("Uninstall module", () => { });
+        var armed = false;
+        uninstall.Click += (_, _) =>
+        {
+            if (!armed) { armed = true; uninstall.Content = "Confirm uninstall"; return; }
+            UninstallDownloads(package);
+        };
+        stack.Children.Add(uninstall);
+        SettingsSave(stack, Button("Save settings", () =>
+        {
+            if (!Change(d =>
+            {
+                d.Settings.DisabledModules.Remove(package.Manifest.ContentType);
+                if (enabled.IsChecked != true) d.Settings.DisabledModules.Add(package.Manifest.ContentType);
+            })) return;
+            SyncDownloadsSession();
+            ShowModules();
+        }, true));
+    }
 
     private void ShowDownloadSettings(Action back)
     {
@@ -330,19 +479,7 @@ public partial class MainWindow
             catch (Exception ex) when (IsDownloadUiError(ex)) { message.Text = "Could not finish cleaning the cache."; }
         };
         stack.Children.Add(clear);
-        stack.Children.Add(Button("Verify video tools", () => { if (Current()) ReviewDownloadsEnable(); }));
-        var disable = Button("Disable Downloads", () => { });
-        var disableArmed = false;
-        disable.Click += (_, _) =>
-        {
-            if (!Current()) return;
-            if (disableArmed) { DisableDownloads(); return; }
-            disableArmed = true;
-            disable.Content = "Confirm disable";
-            message.Text = "Active work will stop. Finished files stay where they are.";
-        };
-        stack.Children.Add(disable);
-        PageAction(Button("Save destination", () =>
+        SettingsSave(stack, Button("Save destination", () =>
         {
             if (!Current()) return;
             try
@@ -376,6 +513,7 @@ public partial class MainWindow
     private sealed class DownloadQueueRow
     {
         public required Border Container { get; init; }
+        public required Border Preview { get; init; }
         public required TextBlock Name { get; init; }
         public required TextBlock Status { get; init; }
         public required TextBlock Detail { get; init; }
@@ -384,12 +522,11 @@ public partial class MainWindow
         public required Button Remove { get; init; }
         public required StackPanel LinkEditor { get; init; }
         public required TextBox Link { get; init; }
-        public required StackPanel Confirmation { get; init; }
-        public required TextBlock ConfirmationText { get; init; }
+        public Action? CancelConfirmation { get; set; }
         public required DownloadJob Job { get; set; }
         public DownloadJobState? PreviousState { get; set; }
         public Uri? ApprovedHttp { get; set; }
-        public Action? PendingConfirmation { get; set; }
+
     }
 
     private DownloadQueueRow CreateDownloadRow(DownloadJob job, Func<bool> current, Action refresh)
@@ -404,7 +541,7 @@ public partial class MainWindow
         name.Margin = new Thickness(0, 0, 0, 2);
         name.TextWrapping = TextWrapping.NoWrap;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
-        body.Children.Add(name);
+        body.Children.Add(DownloadTitle(name, out var preview, job.Kind == DownloadJobKind.Video, job.Name));
         var status = Text("", 11, true);
         status.Margin = new Thickness(0, 0, 0, 2);
         body.Children.Add(status);
@@ -417,7 +554,8 @@ public partial class MainWindow
         body.Children.Add(progress);
 
         var primary = Button("", () => { });
-        body.Children.Add(primary);
+        var primarySlot = new Grid { Children = { primary } };
+        body.Children.Add(primarySlot);
         var details = new Expander
         {
             Header = "Details", Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 4, 0, 0)
@@ -435,24 +573,14 @@ public partial class MainWindow
         linkEditor.Children.Add(use);
         contents.Children.Add(linkEditor);
         var remove = Button("Remove from queue", () => { });
-        contents.Children.Add(remove);
-
-        var confirmation = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
-        var confirmationText = Text("", 11, true);
-        var options = new UniformGrid { Columns = 2 };
-        var confirm = Button("", () => { });
-        var back = Button("Keep job", () => { });
-        options.Children.Add(confirm);
-        options.Children.Add(back);
-        confirmation.Children.Add(confirmationText);
-        confirmation.Children.Add(options);
-        body.Children.Add(confirmation);
+        var removeSlot = new Grid { Children = { remove } };
+        contents.Children.Add(removeSlot);
 
         var row = new DownloadQueueRow
         {
             Job = job, Container = border, Name = name, Status = status, Detail = detail, Progress = progress,
             Primary = primary, Remove = remove, LinkEditor = linkEditor, Link = link,
-            Confirmation = confirmation, ConfirmationText = confirmationText
+            Preview = preview
         };
         void Run(Action action)
         {
@@ -460,21 +588,42 @@ public partial class MainWindow
             try { action(); refresh(); }
             catch (Exception ex) when (IsDownloadUiError(ex)) { ShowError("Could not complete that download action. Try again."); }
         }
-        void Confirm(string description, string label, Action action)
+        void Confirm(Button trigger, string label, string description, Action action)
         {
-            row.PendingConfirmation = action;
-            confirmationText.Text = description;
-            confirm.Content = label;
-            confirmation.Visibility = Visibility.Visible;
+            row.CancelConfirmation?.Invoke();
+            var slot = (Grid)trigger.Parent;
+            var confirm = Button(label, () => { });
+            var keep = Button("Keep", () => { });
+            var options = new UniformGrid { Columns = 2, Children = { keep, confirm } };
+            foreach (var button in new[] { keep, confirm })
+            {
+                button.HorizontalContentAlignment = HorizontalAlignment.Center;
+                button.Background = (Brush)FindResource("HoverSurface");
+                button.Margin = new Thickness(1, 5, 1, 0);
+            }
+            confirm.ToolTip = description;
+            AutomationProperties.SetHelpText(confirm, description);
+            var expected = row.Job.State;
+            trigger.Visibility = Visibility.Hidden;
+            slot.Children.Add(options);
+            void Cancel()
+            {
+                slot.Children.Remove(options);
+                trigger.Visibility = Visibility.Visible;
+                row.CancelConfirmation = null;
+            }
+            row.CancelConfirmation = Cancel;
+            keep.Click += (_, _) => Cancel();
+            confirm.Click += (_, _) =>
+            {
+                if (options.Parent != slot || !current() || row.Job.State != expected) return;
+                Cancel();
+                Run(action);
+            };
+            keep.Focus();
         }
 
-        back.Click += (_, _) => HideDownloadConfirmation(row);
-        confirm.Click += (_, _) =>
-        {
-            var action = row.PendingConfirmation;
-            HideDownloadConfirmation(row);
-            if (action != null) Run(action);
-        };
+        details.Collapsed += (_, _) => row.CancelConfirmation?.Invoke();
         primary.Click += (_, _) =>
         {
             if (!current()) return;
@@ -485,7 +634,7 @@ public partial class MainWindow
                     Run(() => Downloads.StartNext(id));
                     break;
                 case DownloadJobState.Downloading when row.Job.Kind == DownloadJobKind.Video:
-                    Confirm("Stop this video job? Sable keeps usable temporary files.", "Stop", () => Downloads.Pause(id));
+                    Confirm(primary, "Stop", "Stop the video and keep usable temporary files.", () => Downloads.Pause(id));
                     break;
                 case DownloadJobState.Downloading:
                     Run(() => Downloads.Pause(id));
@@ -496,11 +645,7 @@ public partial class MainWindow
                     Run(() => Downloads.Resume(id));
                     break;
                 case DownloadJobState.RestartRequired:
-                    Confirm("Restart this download from zero? Its current partial data will be discarded.",
-                        "Restart", () => Downloads.Restart(id));
-                    break;
-                case DownloadJobState.Finished when row.Job.OutputPath is { Length: > 0 } output:
-                    Run(() => RevealDownloadFile(output));
+                    Confirm(primary, "Restart", "Discard partial data and restart from zero.", () => Downloads.Restart(id));
                     break;
             }
         };
@@ -508,8 +653,7 @@ public partial class MainWindow
         {
             if (!current()) return;
             var id = row.Job.Id;
-            if (row.Job.State == DownloadJobState.Finished) Run(() => Downloads.Remove(id));
-            else Confirm("Remove this unfinished job from the queue?", "Remove", () => Downloads.Remove(id));
+            Confirm(remove, "Remove", "Remove this job and discard its partial file.", () => Downloads.Remove(id));
         };
         link.TextChanged += (_, _) =>
         {
@@ -543,19 +687,13 @@ public partial class MainWindow
         return row;
     }
 
-    private static void HideDownloadConfirmation(DownloadQueueRow row)
-    {
-        row.PendingConfirmation = null;
-        row.Confirmation.Visibility = Visibility.Collapsed;
-    }
-
     private static void UpdateDownloadRow(DownloadQueueRow row, DownloadJob job)
     {
         row.Job = job;
         var state = job.State;
         if (state != row.PreviousState)
         {
-            HideDownloadConfirmation(row);
+            row.CancelConfirmation?.Invoke();
             row.PreviousState = state;
         }
         row.Name.Text = job.Name;
@@ -569,7 +707,6 @@ public partial class MainWindow
             DownloadJobState.Paused => "Paused",
             DownloadJobState.RestartRequired => "Restart required",
             DownloadJobState.Waiting => "Waiting to retry",
-            DownloadJobState.Finished => "Finished",
             DownloadJobState.Failed => "Failed",
             _ => "Stopping…"
         };
@@ -594,34 +731,23 @@ public partial class MainWindow
             DownloadJobState.Paused => "Resume",
             DownloadJobState.RestartRequired => "Restart from zero",
             DownloadJobState.Waiting => "Retry now",
-            DownloadJobState.Finished => "Show in folder",
             DownloadJobState.Failed => "Retry",
             _ => ""
         };
+        if (row.CancelConfirmation != null) return;
         row.Primary.Content = action;
         row.Primary.Visibility = action.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         row.LinkEditor.Visibility = job.Kind == DownloadJobKind.Direct &&
             state is (DownloadJobState.Paused or DownloadJobState.Waiting or DownloadJobState.RestartRequired or DownloadJobState.Failed)
             ? Visibility.Visible : Visibility.Collapsed;
         row.Remove.Visibility = running || action.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        row.Remove.Content = state == DownloadJobState.Finished ? "Remove from history" : "Remove from queue";
-    }
 
-    private static void RevealDownloadFile(string path)
-    {
-        if (!Path.IsPathFullyQualified(path) || path.Contains('"') || !File.Exists(path))
-            throw new IOException("The downloaded file is no longer available.");
-        Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
-        {
-            Arguments = "/select,\"" + path + "\"", UseShellExecute = false
-        });
     }
 
     private sealed record DownloadVideoSelection(string Name, string QualityId, TimeSpan? From, TimeSpan? To, DownloadVideoMode Mode);
 
     private Func<DownloadVideoSelection?> BuildVideoDownloadReview(StackPanel review, DownloadVideoInfo info, Action<string> labelChanged)
     {
-        review.Children.Add(Text(info.Title, 13));
         review.Children.Add(Text(ClipTimestamp(info.Duration), 11, true));
         var choices = new List<string>();
         if (info.Qualities.Count > 0) choices.Add("Video");
@@ -631,7 +757,7 @@ public partial class MainWindow
         var format = Select(review, "Save as", choices, choices[0]);
         var qualityHost = new StackPanel();
         review.Children.Add(qualityHost);
-        var quality = Select(qualityHost, "Quality", info.Qualities.Select(option => option.Label), info.Qualities.Count > 0 ? info.Qualities[0].Label : "");
+        var quality = DownloadQuality(qualityHost, info.Qualities);
         var trim = Check(review, "Trim", false);
         var timeline = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0) };
         review.Children.Add(timeline);
@@ -639,12 +765,11 @@ public partial class MainWindow
         var readTimes = BuildDownloadTimeline(timeline, info.Duration, () => rangeChanged());
         var cutHost = new StackPanel();
         timeline.Children.Add(cutHost);
-        var cut = Select(cutHost, "Cut mode", ["Fast cut", "Exact cut"], "Fast cut");
+        var exactCut = DownloadCutSwitch(cutHost, () => rangeChanged());
         var note = Text("", 11, true);
         review.Children.Add(note);
 
         format.SelectionChanged += (_, _) => CheckLabel();
-        cut.SelectionChanged += (_, _) => CheckLabel();
         trim.Click += (_, _) => CheckLabel();
         rangeChanged = CheckLabel;
         CheckLabel();
@@ -655,7 +780,7 @@ public partial class MainWindow
             var chosen = format.SelectedItem as string;
             var isVideo = chosen == "Video";
             var isClip = trim.IsChecked == true;
-            var exact = Equals(cut.SelectedItem, "Exact cut");
+            var exact = exactCut();
             qualityHost.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
             timeline.Visibility = isClip ? Visibility.Visible : Visibility.Collapsed;
             cutHost.Visibility = isVideo && isClip ? Visibility.Visible : Visibility.Collapsed;
@@ -687,12 +812,10 @@ public partial class MainWindow
             {
                 "MP3" => DownloadVideoMode.Mp3,
                 "Original audio" => DownloadVideoMode.OriginalAudio,
-                _ when trimmed && Equals(cut.SelectedItem, "Exact cut") => DownloadVideoMode.Exact,
+                _ when trimmed && exactCut() => DownloadVideoMode.Exact,
                 _ => DownloadVideoMode.Fast
             };
-            var qualityId = (mode is DownloadVideoMode.Fast or DownloadVideoMode.Exact) &&
-                quality.SelectedIndex >= 0 && quality.SelectedIndex < info.Qualities.Count
-                ? info.Qualities[quality.SelectedIndex].Id : "best";
+            var qualityId = mode is DownloadVideoMode.Fast or DownloadVideoMode.Exact ? quality() : "best";
             return new(info.Title, qualityId, clip?.From, clip?.To, mode);
         }
     }
@@ -700,8 +823,9 @@ public partial class MainWindow
     private Func<(TimeSpan From, TimeSpan To)?> BuildDownloadTimeline(StackPanel host, TimeSpan duration, Action changed)
     {
         const double thumbSize = 15;
-        var total = duration.TotalSeconds;
-        var gap = Math.Min(0.001, total);
+        // Whole-second ticks, with the final tick mapping to the actual media endpoint.
+        var total = Math.Ceiling(duration.TotalSeconds);
+        const double gap = 1;
         var start = 0d;
         var end = total;
         var updating = false;
@@ -723,7 +847,7 @@ public partial class MainWindow
         timestampInputs.Children.Add(left);
         timestampInputs.Children.Add(right);
         var from = Input(left, "From", ClipTimestamp(TimeSpan.Zero));
-        var to = Input(right, "To", ClipTimestamp(duration));
+        var to = Input(right, "To", ClipTimestamp(TimeSpan.FromSeconds(total)));
         from.MaxLength = to.MaxLength = 22;
         from.Margin = to.Margin = new Thickness(0, 0, 0, 4);
         host.Children.Add(timestampInputs);
@@ -784,23 +908,24 @@ public partial class MainWindow
         (TimeSpan From, TimeSpan To)? Read()
         {
             if (!TryClipTime(from.Text, out var first) || !TryClipTime(to.Text, out var last) ||
-                first < TimeSpan.Zero || first >= last || last > duration)
+                first < TimeSpan.Zero || first >= last || last.TotalSeconds > total)
                 return null;
-            return (first, last);
+            if (last.TotalSeconds == total) last = duration;
+            return last <= duration && last - first >= TimeSpan.FromMilliseconds(100) ? (first, last) : null;
         }
 
         void Edit()
         {
             if (updating) return;
-            if (Read() is { } range) { start = range.From.TotalSeconds; end = range.To.TotalSeconds; }
+            if (Read() is { } range) { start = range.From.TotalSeconds; end = range.To == duration ? total : range.To.TotalSeconds; }
             Render();
             changed();
         }
 
         void Move(bool first, double seconds)
         {
-            if (first) start = Math.Clamp(Math.Round(seconds, 3), 0, Math.Max(0, end - gap));
-            else end = Math.Clamp(Math.Round(seconds, 3), Math.Min(total, start + gap), total);
+            if (first) start = Math.Clamp(Math.Round(seconds), 0, Math.Max(0, end - gap));
+            else end = Math.Clamp(Math.Round(seconds), Math.Min(total, start + gap), total);
             updating = true;
             from.Text = ClipTimestamp(TimeSpan.FromSeconds(start));
             to.Text = ClipTimestamp(TimeSpan.FromSeconds(end));
@@ -837,9 +962,9 @@ public partial class MainWindow
 
     private static string ClipTimestamp(TimeSpan time)
     {
-        var hours = (long)time.TotalHours;
-        var fraction = time.Milliseconds == 0 ? "" : $".{time.Milliseconds:000}".TrimEnd('0');
-        return hours > 0 ? $"{hours}:{time.Minutes:00}:{time.Seconds:00}{fraction}" : $"{time.Minutes}:{time.Seconds:00}{fraction}";
+        var rounded = TimeSpan.FromSeconds(Math.Ceiling(time.TotalSeconds));
+        return rounded.TotalHours >= 1 ? $"{(long)rounded.TotalHours}:{rounded.Minutes:00}:{rounded.Seconds:00}"
+            : $"{rounded.Minutes}:{rounded.Seconds:00}";
     }
 
     private static bool TryClipTime(string text, out TimeSpan value)
@@ -849,7 +974,7 @@ public partial class MainWindow
         if (input.Length is 0 or > 22) return false;
         var pieces = input.Split(':');
         if (pieces.Length > 3 ||
-            !decimal.TryParse(pieces[^1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds) ||
+            !decimal.TryParse(pieces[^1], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ||
             seconds < 0 || (pieces.Length > 1 && seconds >= 60))
             return false;
         for (var index = pieces.Length - 2; index >= 0; index--)

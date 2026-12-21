@@ -37,7 +37,7 @@ public partial class MainWindow
         if (vault.Document!.Settings.DisabledModules.Contains(type)) { ShowError("Enable this entry type in Settings first."); return; }
         if (provider is null || existing is not null && !ModuleAvailable(existing)) { ShowError("This entry's editor is not installed or its schema is incompatible. Its data is preserved."); return; }
         if (type == "sable.shortcut") advancedEditor = true;
-        if (provider is DeclarativeProvider { Package.Manifest.Handler: "rdp" or "putty" or "type" or "network-profile" }) advancedEditor = false;
+        if (provider is DeclarativeProvider { Package.Manifest.Handler: "rdp" or "putty" or "type" or "network-profile" or "downloads" }) advancedEditor = false;
         var title = provider.Descriptor.Id is "sable.secret" or "sable.login" ? "Secret or login" : TemplateName(provider);
         var network = provider is DeclarativeProvider { Package.Manifest.Handler: "network-profile" };
         var editorTitle = existing is null ? network ? "New network entry" : title

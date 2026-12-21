@@ -29,6 +29,21 @@ public static class DownloadNetwork
         return uri.Fragment.Length == 0 ? uri : new UriBuilder(uri) { Fragment = "" }.Uri;
     }
 
+    // Preview requests share the same public-address checks as downloads. No redirects,
+    // ambient credentials, cookies or disk cache. Bound both declared and actual bytes.
+    public static async Task<byte[]?> ReadPreviewAsync(Uri image, CancellationToken token)
+    {
+        if (Validate(image).Scheme != "https") return null;
+        using var client = CreateClient();
+        client.MaxResponseContentBufferSize = 524288;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        using var response = await client.GetAsync(image, timeout.Token).ConfigureAwait(false);
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType is not ("image/jpeg" or "image/png"))
+            return null;
+        return await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+    }
+
     internal static HttpClient CreateClient()
     {
         var handler = new SocketsHttpHandler

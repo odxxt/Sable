@@ -8,7 +8,10 @@ namespace SableLatch.Desktop.Downloads;
 
 internal enum DownloadVideoMode { Fast, Exact, Mp3, OriginalAudio }
 internal sealed record DownloadVideoQuality(string Id, string Label);
-internal sealed record DownloadVideoInfo(string Title, TimeSpan Duration, IReadOnlyList<DownloadVideoQuality> Qualities, bool HasAudio);
+internal sealed record DownloadVideoInfo(string Title, TimeSpan Duration, IReadOnlyList<DownloadVideoQuality> Qualities, bool HasAudio)
+{
+    public Uri? Thumbnail { get; init; }
+}
 internal sealed record DownloadVideoRequest(Uri Source, string QualityId, TimeSpan? From, TimeSpan? To, DownloadVideoMode Mode,
     string Workspace, string Destination);
 
@@ -19,20 +22,20 @@ internal sealed class DownloadVideoEngine(DownloadVideoTools tools)
 {
     private const string AcceptedProtocol = "[protocol~='^(https|m3u8_native|http_dash_segments)$']";
     private const string KnownMedia = ".mp4|.m4a|.webm|.mkv|.mka|.opus|.ogg|.mp3|.aac|.flac|.wav|.mov|.ts";
-    private static readonly int[] HeightChoices = [144, 240, 360, 480, 720, 1080, 1440, 2160, 4320];
     private sealed record VerifiedSource(Uri Uri, string Extractor);
     private sealed record LocalMedia(TimeSpan Duration, bool HasVideo, string? AudioCodec);
     private sealed record TransferReceipt(string Identity, string File, string Digest);
 
-    internal async Task<DownloadVideoInfo> ProbeAsync(Uri source, CancellationToken ct)
+    internal async Task<DownloadVideoInfo> ProbeAsync(Uri source, CancellationToken ct, IProgress<string>? status = null)
     {
+        status?.Report("Verifying video tools…");
         var verified = VerifySource(source);
         await tools.ValidateAsync(ct).ConfigureAwait(false);
         var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "sable-video-probe-" + Guid.NewGuid().ToString("N")));
         try
         {
-            await using var proxy = new DownloadVideoProxy();
-            return await ProbeAsync(verified, scratch.FullName, proxy, ct).ConfigureAwait(false);
+            await using var proxy = new DownloadVideoProxy(status);
+            return await ProbeAsync(verified, scratch.FullName, proxy, ct, status).ConfigureAwait(false);
         }
         finally
         {
@@ -150,8 +153,9 @@ internal sealed class DownloadVideoEngine(DownloadVideoTools tools)
     }
 
     private async Task<DownloadVideoInfo> ProbeAsync(VerifiedSource source, string workspace, DownloadVideoProxy proxy,
-        CancellationToken ct)
+        CancellationToken ct, IProgress<string>? status = null)
     {
+        status?.Report("Connecting to the video site…");
         var args = YtArguments(source, proxy);
         args.AddRange(["--dump-single-json", "--skip-download", "--", source.Uri.AbsoluteUri]);
         string? metadata = null;
@@ -165,6 +169,7 @@ internal sealed class DownloadVideoEngine(DownloadVideoTools tools)
             throw new IOException("Could not read this public video. Check the link, network and whether the source requires sign-in.");
         }
         if (metadata == null) throw new IOException("The source did not return supported video information.");
+        status?.Report("Checking audio and video quality…");
         using var parsed = JsonDocument.Parse(metadata);
         var root = parsed.RootElement;
         if (root.TryGetProperty("entries", out _) || ReadString(root, "live_status") is "is_live" or "is_upcoming" or "post_live" ||
@@ -187,13 +192,20 @@ internal sealed class DownloadVideoEngine(DownloadVideoTools tools)
             if (ReadString(format, "vcodec") is not { } v || v == "none") continue;
             hasVideo = true;
             if (format.TryGetProperty("height", out var rawHeight) && rawHeight.ValueKind == JsonValueKind.Number &&
-                rawHeight.TryGetInt32(out var height) && HeightChoices.Contains(height)) videoHeights.Add(height);
+                rawHeight.TryGetInt32(out var height) && height is > 0 and <= 8640) videoHeights.Add(height);
         }
         if (!hasVideo && !hasAudio) throw new IOException("This video has no downloadable public streams.");
         List<DownloadVideoQuality> quality = [];
         if (hasVideo) quality.Add(new("best", "Best available"));
         quality.AddRange(videoHeights.OrderDescending().Select(height => new DownloadVideoQuality(height.ToString(CultureInfo.InvariantCulture), $"{height}p")));
-        return new(CleanTitle(ReadString(root, "title")), TimeSpan.FromSeconds(seconds), quality, hasAudio);
+        Uri? image = null;
+        if (source.Extractor == "youtube")
+            image = new Uri("https://i.ytimg.com/vi/" + source.Uri.Query[3..] + "/mqdefault.jpg");
+        else if (Uri.TryCreate(ReadString(root, "thumbnail"), UriKind.Absolute, out var candidate) &&
+            candidate is { Scheme: "https", IsDefaultPort: true, UserInfo.Length: 0 } &&
+            candidate.IdnHost == "i.vimeocdn.com" && candidate.AbsoluteUri.Length < 2048)
+            image = candidate;
+        return new(CleanTitle(ReadString(root, "title")), TimeSpan.FromSeconds(seconds), quality, hasAudio) { Thumbnail = image };
     }
 
     private List<string> YtArguments(VerifiedSource source, DownloadVideoProxy proxy) =>
