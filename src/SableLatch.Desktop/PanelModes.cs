@@ -6,6 +6,11 @@ public partial class MainWindow
 {
     private void HandlePanelDeactivated()
     {
+        if (screen is "downloads" or "download-settings" or "downloads-enable")
+        {
+            if (!session.KeepsPanelOpen && modalDepth == 0) Hide();
+            return;
+        }
         if (screen == "list" && !session.KeepsPanelOpen && !holdForPassword && !busy && !contextOpen && modalDepth == 0) Hide();
     }
 

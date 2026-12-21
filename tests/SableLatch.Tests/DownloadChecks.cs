@@ -122,7 +122,7 @@ internal static class DownloadChecks
             "The downloader checks destination space before creating a large part");
         fixture.DeclaredLength = null;
 
-        var large = new byte[34 * 1024 * 1024];
+        var large = new byte[64 * 1024 * 1024];
         new Random(221).NextBytes(large);
         using var throttling = new DownloadFixture(large) { ThrottleOnce = true };
         using var throttleClient = new HttpClient(throttling);
@@ -130,7 +130,7 @@ internal static class DownloadChecks
         var observations = new List<int>();
         var largeJob = new DirectDownloadRequest(Guid.NewGuid(), source, Path.Combine(directory, "adaptive.bin"));
         var adaptiveResult = await adaptive.RunAsync(largeJob, new InlineProgress(value => observations.Add(value.Connections)), default);
-        check(observations.Contains(2) && observations.Contains(1) && adaptiveResult.Status == DirectDownloadStatus.Completed &&
+        check(observations.First() == 16 && observations.Contains(8) && adaptiveResult.Status == DirectDownloadStatus.Completed &&
             SHA256.HashData(File.ReadAllBytes(adaptiveResult.OutputPath!)).SequenceEqual(SHA256.HashData(large)),
             "The adaptive downloader reduces connections under throttling and publishes the original bytes");
         fixture.ThrottleOnce = true;

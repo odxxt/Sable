@@ -301,7 +301,7 @@ public sealed class DirectDownloadEngine : IDisposable
     {
         var total = state.Length!.Value;
         var meter = new TransferMeter(progress, total);
-        var limit = total >= LargeFile ? 2 : 1;
+        var limit = total >= LargeFile ? DownloadNetwork.MaxStreams : 1;
         var chunkSize = total < LargeFile ? Math.Min(1024L * 1024, Math.Max(64 * 1024, total / 4)) :
             Math.Max(2L * 1024 * 1024, (total - 1) / 4096 + 1);
         var tuning = new ConnectionTuning(limit);
@@ -311,39 +311,65 @@ public sealed class DirectDownloadEngine : IDisposable
             token.ThrowIfCancellationRequested();
             var confirmed = state.Completed.Sum(x => x.Length);
             if (confirmed == total) break;
-            var batch = MissingRanges(state.Completed, total, chunkSize).Take(tuning.Connections).ToArray();
-            if (batch.Length == 0) throw new RestartDownloadException();
-            meter.Start(confirmed, batch.Length);
+            // A stable snapshot of missing ranges lets faster lanes keep working
+            // while slower responses finish. Only fully verified ranges are committed.
+            var todo = new Queue<ByteRange>(MissingRanges(state.Completed, total, chunkSize));
+            if (todo.Count == 0) throw new RestartDownloadException();
+            var active = new List<Task<(ByteRange Range, Exception? Error)>>();
+            var completed = new List<ByteRange>();
+            var errors = new List<Exception>();
             var elapsed = Stopwatch.StartNew();
-            var wave = await Task.WhenAll(batch.Select(range => TrySaveRangeAsync(source, part.SafeFileHandle, state, range, meter, token)))
-                .ConfigureAwait(false);
-            var completed = wave.Where(result => result.Error == null).Select(result => result.Range).ToArray();
-            if (completed.Length != 0)
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            meter.Start(confirmed, Math.Min(tuning.Connections, todo.Count));
+            try
             {
+                while (active.Count > 0 || (todo.Count > 0 && errors.Count == 0 && !token.IsCancellationRequested))
+                {
+                    while (errors.Count == 0 && !token.IsCancellationRequested && active.Count < tuning.Connections &&
+                        todo.TryDequeue(out var range))
+                        active.Add(TrySaveRangeAsync(source, part.SafeFileHandle, state, range, meter, stop.Token));
+                    if (active.Count == 0) break;
+                    meter.SetActive(active.Count);
+                    var finished = await Task.WhenAny(active).ConfigureAwait(false);
+                    active.Remove(finished);
+                    var result = await finished.ConfigureAwait(false);
+                    if (result.Error != null) errors.Add(result.Error);
+                    else completed.Add(result.Range);
+                    if (completed.Count >= tuning.Connections) Checkpoint();
+                }
+                Checkpoint();
+            }
+            finally
+            {
+                stop.Cancel();
+                await Task.WhenAll(active).ConfigureAwait(false);
+            }
+            void Checkpoint()
+            {
+                if (completed.Count == 0) return;
                 part.Flush(flushToDisk: true);
                 state = state with { Completed = state.Completed.Concat(completed).OrderBy(range => range.Start).ToList() };
                 WriteState(paths, state);
+                if (total >= LargeFile && errors.Count == 0 && completed.Count >= tuning.Connections)
+                    tuning.Observe(completed.Sum(x => x.Length), elapsed.Elapsed.TotalSeconds);
+                elapsed.Restart();
+                completed.Clear();
             }
             token.ThrowIfCancellationRequested();
-            if (wave.Any(result => result.Error is RestartDownloadException)) throw new RestartDownloadException();
-            var error = wave.Select(result => result.Error).FirstOrDefault(value => value != null);
+            if (errors.Any(e => e is RestartDownloadException)) throw new RestartDownloadException();
+            var error = errors.FirstOrDefault();
             if (error != null)
             {
-                if (wave.Select(result => result.Error).FirstOrDefault(value => value != null && value is not DirectDownloadNetworkException) is { } fatal)
+                if (errors.FirstOrDefault(value => value != null && value is not DirectDownloadNetworkException) is { } fatal)
                     throw fatal;
                 tuning.Reduce();
-                var delayed = wave.Select(result => result.Error).OfType<DirectDownloadNetworkException>()
+                var delayed = errors.OfType<DirectDownloadNetworkException>()
                     .MaxBy(failure => failure.RetryAfter);
                 var wait = delayed?.RetryAfter ?? TimeSpan.Zero;
-                if (++failures >= 4 || wait > TimeSpan.FromSeconds(60)) throw delayed ?? error;
+                meter.Start(state.Completed.Sum(x => x.Length), 0);
+                if (++failures >= 6 || wait > TimeSpan.FromSeconds(60)) throw delayed ?? error;
                 var delay = TimeSpan.FromMilliseconds(500 * Math.Pow(2, failures - 1) + Random.Shared.Next(250));
                 await Task.Delay(wait > delay ? wait : delay, token).ConfigureAwait(false);
-            }
-            else
-            {
-                failures = 0;
-                if (total >= LargeFile && batch.Length == tuning.Connections)
-                    tuning.Observe(completed.Sum(x => x.Length), elapsed.Elapsed.TotalSeconds);
             }
         }
         if (part.Length != total) throw new RestartDownloadException();
@@ -468,7 +494,7 @@ public sealed class DirectDownloadEngine : IDisposable
                 return;
             }
             if (cooldown > 0) { cooldown--; return; }
-            if (Connections >= 6) { baseline = 0; return; }
+            if (Connections >= DownloadNetwork.MaxStreams) { baseline = 0; return; }
             baseline = rate;
             Connections++;
         }
@@ -498,6 +524,11 @@ public sealed class DirectDownloadEngine : IDisposable
                 connections = active;
                 Report(0);
             }
+        }
+
+        internal void SetActive(int active)
+        {
+            lock (clock) connections = active;
         }
 
         internal void Add(int amount)

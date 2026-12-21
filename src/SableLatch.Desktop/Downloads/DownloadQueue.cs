@@ -26,6 +26,7 @@ internal sealed record DownloadJob
     public bool Restart { get; set; }
     public long Received { get; set; }
     public long Total { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public int Streams { get; set; }
     public long Speed { get; set; }
     public double? Fraction { get; set; }
     public string? Stage { get; set; }
@@ -544,6 +545,7 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
             if (job.State != DownloadJobState.Downloading) return;
             job.Received = p.BytesReceived;
             job.Total = p.TotalBytes ?? 0;
+            job.Streams = p.Connections;
             job.Speed = (long)Math.Max(0, p.BytesPerSecond);
             job.Stage = "Downloading";
         }

@@ -7,6 +7,7 @@ namespace SableLatch.Core.Downloads;
 
 public static class DownloadNetwork
 {
+    internal const int MaxStreams = 16;
     public static Uri ParseUri(string text)
     {
         if (text.Length > 8192 || !Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri))
@@ -54,7 +55,7 @@ public static class DownloadNetwork
             AutomaticDecompression = DecompressionMethods.None,
             ConnectTimeout = TimeSpan.FromSeconds(15),
             PooledConnectionLifetime = TimeSpan.FromMinutes(3),
-            MaxConnectionsPerServer = 6,
+            MaxConnectionsPerServer = MaxStreams,
             ConnectCallback = ConnectPublicEndpoint
         };
         return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };

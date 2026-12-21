@@ -73,6 +73,7 @@ public partial class MainWindow
         queueHost.Children.Add(queueMessage);
         queueHost.Children.Add(empty);
         var cards = new Dictionary<Guid, DownloadQueueRow>();
+        Guid? revealJob = null;
         var slide = new TranslateTransform();
         var drawer = new ScrollViewer
         {
@@ -83,8 +84,8 @@ public partial class MainWindow
         SmoothScrolling.UseShortWheelMotion(drawer);
         var sheet = new Border
         {
-            Background = (Brush)FindResource("PickerSurface"), CornerRadius = new CornerRadius(14),
-            Margin = new Thickness(4, 0, 4, 0), Padding = new Thickness(12),
+            Background = (Brush)FindResource("PickerSurface"), CornerRadius = new CornerRadius(12, 12, 0, 0),
+            Margin = new Thickness(7, 0, 7, 0), Padding = new Thickness(10, 8, 10, 0),
             RenderTransform = slide, Child = drawer
         };
         var overlay = new Grid { ClipToBounds = true, Visibility = Visibility.Collapsed, Children = { sheet } };
@@ -93,7 +94,8 @@ public partial class MainWindow
         var expanded = false;
         var toggle = Button("", () => { });
         toggle.Margin = new Thickness(0);
-        toggle.Background = (Brush)FindResource("PickerSurface");
+        EntryPress.SetEnabled(toggle, false);
+        toggle.Background = Brushes.Transparent;
         toggle.Padding = new Thickness(12, 8, 12, 8);
         toggle.MinHeight = 34;
         toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -132,7 +134,18 @@ public partial class MainWindow
             { ShowError("Could not open the download folder. Check that it is still available."); }
         }
         completed.Visibility = Visibility.Collapsed;
-        completed.Margin = new Thickness(0, 0, 0, 4);
+        completed.Margin = new Thickness(0);
+        EntryPress.SetEnabled(completed, false);
+        var dismiss = Button("×", () => { });
+        dismiss.Margin = new Thickness(0, 0, 4, 0);
+        dismiss.FontSize = 16;
+        dismiss.Width = dismiss.Height = 28;
+        dismiss.Padding = new Thickness(0);
+        dismiss.HorizontalContentAlignment = HorizontalAlignment.Center;
+        dismiss.ToolTip = "Dismiss completion";
+        AutomationProperties.SetName(dismiss, "Dismiss completion");
+        DockPanel.SetDock(dismiss, Dock.Right);
+        var noticeRow = new DockPanel { Visibility = Visibility.Collapsed, Children = { dismiss, completed } };
         completed.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         completed.Padding = new Thickness(12, 6, 12, 6);
         var folderIcon = new TextBlock { Text = "\uE8B7", FontFamily = new FontFamily("Segoe MDL2 Assets"),
@@ -160,16 +173,35 @@ public partial class MainWindow
             if (!expanded) primary.Content = value;
         }
         completed.Click += (_, _) => OpenCompletedFolder();
-        toggle.Click += (_, _) => SetQueueOpen(!expanded);
-        primary.Click += async (_, _) => await Submit();
         PageAction(primary);
         pageFooter!.Content = null;
-        pageFooter.Content = new StackPanel { Children = { completed, toggle, primary } };
+        pageFooter.Margin = new Thickness(4, 0, 4, 0);
+        var basePanel = new Border
+        {
+            Margin = new Thickness(3, 0, 3, 0), Background = sheet.Background,
+            CornerRadius = new CornerRadius(10),
+            Child = new StackPanel { Children = { noticeRow, toggle } }
+        };
+        pageFooter.Content = new StackPanel { Children = { basePanel, primary } };
+        toggle.Click += (_, _) => SetQueueOpen(!expanded);
+        primary.Click += async (_, _) => await Submit();
+        dismiss.Click += (_, _) =>
+        {
+            if (!Current() || completedPath == null) return;
+            try { Downloads.DismissCompletion(completedPath); Refresh(); }
+            catch (Exception ex) when (IsDownloadUiError(ex)) { ShowError("Could not dismiss this completion."); }
+        };
 
         void SetQueueOpen(bool open)
         {
             if (expanded == open) return;
             draft.Expanded = expanded = open;
+            basePanel.CornerRadius = new CornerRadius(0, 0, 10, 10);
+            void Closed()
+            {
+                overlay.Visibility = Visibility.Collapsed;
+                basePanel.CornerRadius = new CornerRadius(10);
+            }
             primary.Content = open ? "Back to link" : currentLabel;
             primary.IsEnabled = open || inspecting == null;
             arrow.Text = open ? "\uE70D" : "\uE70E";
@@ -187,11 +219,11 @@ public partial class MainWindow
             if (height > 0 && SystemParameters.ClientAreaAnimation)
             {
                 var animation = DownloadMotion(from, targetY, 170);
-                animation.Completed += (_, _) => { if (!expanded && !open) overlay.Visibility = Visibility.Collapsed; };
+                animation.Completed += (_, _) => { if (!expanded && !open) Closed(); };
                 slide.BeginAnimation(TranslateTransform.YProperty, animation);
                 editor.BeginAnimation(OpacityProperty, DownloadMotion(opacity, targetOpacity, 130));
             }
-            else if (!open) overlay.Visibility = Visibility.Collapsed;
+            else if (!open) Closed();
             if (open) Refresh();
             else foreach (var card in cards.Values) card.CancelConfirmation?.Invoke();
         }
@@ -320,8 +352,8 @@ public partial class MainWindow
             link.Text = text;
             draft.Autofilled = true;
             link.CaretIndex = text.Length;
-            draft.Clip.Format = clipboardFormat;
-            _ = Submit(automatic: true);
+            draft.Clip.Format = clipboardFormat == "Choose" ? "Video" : clipboardFormat;
+            _ = Submit(automatic: clipboardFormat != "Choose");
         }
 
         void RejectLink(string message)
@@ -393,7 +425,7 @@ public partial class MainWindow
             if (completedPath != latest)
             {
                 completedPath = latest;
-                completed.Visibility = latest == null ? Visibility.Collapsed : Visibility.Visible;
+                noticeRow.Visibility = completed.Visibility = latest == null ? Visibility.Collapsed : Visibility.Visible;
                 completedLabel.Text = latest == null ? "" : "✓  Done  ·  " + Path.GetFileName(latest);
                 completed.ToolTip = latest == null ? null : "Open folder · " + latest;
                 AutomationProperties.SetName(completed, completedLabel.Text + " · Open folder");
@@ -434,6 +466,14 @@ public partial class MainWindow
                 {
                     if (currentIndex >= 0) queueHost.Children.RemoveAt(currentIndex);
                     queueHost.Children.Insert(index + 2, card.Container);
+                }
+                if (revealJob == job.Id)
+                {
+                    revealJob = null;
+                    card.Container.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                    {
+                        if (Current() && expanded && card.Container.IsVisible) card.Container.BringIntoView();
+                    }));
                 }
                 if (card.PreviousState == null || card.Job != job) UpdateDownloadRow(card, job);
             }
@@ -493,6 +533,7 @@ public partial class MainWindow
                     }
                     link.Clear();
                     ShowNotice("Added to the queue.");
+                    if (automatic) { revealJob = jobId; SetQueueOpen(true); }
                     Refresh();
                 }
                 catch (Exception ex) when (IsDownloadUiError(ex))
@@ -743,7 +784,18 @@ public partial class MainWindow
         name.Margin = new Thickness(0, 0, 0, 2);
         name.TextWrapping = TextWrapping.NoWrap;
         name.TextTrimming = TextTrimming.CharacterEllipsis;
-        body.Children.Add(DownloadTitle(name, out var preview, job.Kind == DownloadJobKind.Video, job.Name));
+        var preview = new Border
+        {
+            Width = 32, Height = 25, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 8, 0),
+            Background = (Brush)FindResource("HoverSurface"),
+            Child = new TextBlock { Text = job.Kind == DownloadJobKind.Video ? "\uE714" : "\uE8A5",
+                FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 13,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+        };
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+        header.Children.Add(preview);
+        name.VerticalAlignment = VerticalAlignment.Center;
+        body.Children.Add(header);
         var status = Text("", 11, true);
         status.Margin = new Thickness(0, 0, 0, 2);
         body.Children.Add(status);
@@ -757,26 +809,33 @@ public partial class MainWindow
 
         var primary = Button("", () => { });
         var primarySlot = new Grid { Children = { primary } };
-        body.Children.Add(primarySlot);
-        var details = new Expander
+        var remove = Button("×", () => { });
+        remove.FontSize = 16;
+        remove.ToolTip = "Remove from queue";
+        AutomationProperties.SetName(remove, "Remove from queue");
+        var removeSlot = new Grid { Children = { remove } };
+        foreach (var button in new[] { primary, remove })
         {
-            Header = "Details", Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 4, 0, 0)
-        };
-        var contents = new StackPanel { Margin = new Thickness(0, 3, 0, 0) };
-        details.Content = contents;
-        body.Children.Add(details);
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.Margin = new Thickness(2, 0, 0, 0);
+            button.Padding = new Thickness(5, 0, 5, 0);
+            button.MinWidth = 28;
+            button.Height = 28;
+        }
+        DockPanel.SetDock(removeSlot, Dock.Right);
+        DockPanel.SetDock(primarySlot, Dock.Right);
+        header.Children.Add(removeSlot);
+        header.Children.Add(primarySlot);
+        header.Children.Add(name);
         var detail = Text("", 11, true);
-        contents.Children.Add(detail);
+        body.Children.Add(detail);
         var linkEditor = new StackPanel();
         linkEditor.Children.Add(InputCaption("Replace link"));
         var link = DownloadLinkInput("Replacement download link");
         linkEditor.Children.Add(link);
         var use = Button("Use new link", () => { });
         linkEditor.Children.Add(use);
-        contents.Children.Add(linkEditor);
-        var remove = Button("Remove from queue", () => { });
-        var removeSlot = new Grid { Children = { remove } };
-        contents.Children.Add(removeSlot);
+        body.Children.Add(linkEditor);
 
         var row = new DownloadQueueRow
         {
@@ -801,7 +860,9 @@ public partial class MainWindow
             {
                 button.HorizontalContentAlignment = HorizontalAlignment.Center;
                 button.Background = (Brush)FindResource("HoverSurface");
-                button.Margin = new Thickness(1, 5, 1, 0);
+                button.Margin = new Thickness(1, 0, 1, 0);
+                button.Padding = new Thickness(6, 2, 6, 2);
+                button.Height = 28;
             }
             confirm.ToolTip = description;
             AutomationProperties.SetHelpText(confirm, description);
@@ -825,7 +886,6 @@ public partial class MainWindow
             keep.Focus();
         }
 
-        details.Collapsed += (_, _) => row.CancelConfirmation?.Invoke();
         primary.Click += (_, _) =>
         {
             if (!current()) return;
@@ -920,8 +980,18 @@ public partial class MainWindow
             activity += " · " + FileSize(job.Speed) + "/s";
         if (showProgress && fraction is double videoProgress)
             activity += $" · {videoProgress:P0}";
+        if (running && job.Kind == DownloadJobKind.Direct && job.Streams > 0)
+        {
+            var percent = known > 0 ? $"{(double)job.Received / known:P0}" : FileSize(job.Received);
+            var speed = job.Speed > 0 ? " · " + FileSize(job.Speed) + "/s" : "";
+            var eta = known > job.Received && job.Speed > 0 ? " · " + ClipTimestamp(TimeSpan.FromSeconds(
+                Math.Min(86400, (known - job.Received) / (double)job.Speed))) + " left" : "";
+            activity = $"{percent}{speed} · {job.Streams} " + (job.Streams == 1 ? "stream" : "streams") + eta;
+        }
         row.Status.Text = activity;
-        row.Detail.Text = string.IsNullOrWhiteSpace(job.Error) ? job.Destination : job.Error + Environment.NewLine + job.Destination;
+        row.Status.ToolTip = FileSize(job.Received) + (known > 0 ? " / " + FileSize(known) : "") + Environment.NewLine + job.Destination;
+        row.Detail.Text = job.Error ?? "";
+        row.Detail.Visibility = string.IsNullOrEmpty(job.Error) ? Visibility.Collapsed : Visibility.Visible;
         row.Progress.Visibility = showProgress && (known > 0 || running || fraction.HasValue) ? Visibility.Visible : Visibility.Collapsed;
         row.Progress.IsIndeterminate = running && known == 0 && !fraction.HasValue;
         row.Progress.Value = fraction ?? (known > 0 ? Math.Clamp((double)job.Received / known, 0, 1) : 0);
@@ -937,10 +1007,16 @@ public partial class MainWindow
             _ => ""
         };
         if (row.CancelConfirmation != null) return;
-        row.Primary.Content = action;
+        var symbol = action switch { "Pause" => "\uE769", "Resume" => "\uE768", "Stop" => "\uE71A",
+            "Start next" => "\uE74A", "Retry" or "Retry now" => "\uE72C", _ => null };
+        row.Primary.ToolTip = action;
+        AutomationProperties.SetName(row.Primary, action);
+        if (symbol == null) row.Primary.Content = action;
+        else if (row.Primary.Content is not TextBlock glyph || glyph.Text != symbol)
+            row.Primary.Content = new TextBlock { Text = symbol, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 12 };
         row.Primary.Visibility = action.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         row.LinkEditor.Visibility = job.Kind == DownloadJobKind.Direct &&
-            state is (DownloadJobState.Paused or DownloadJobState.Waiting or DownloadJobState.RestartRequired or DownloadJobState.Failed)
+            state is (DownloadJobState.RestartRequired or DownloadJobState.Failed)
             ? Visibility.Visible : Visibility.Collapsed;
         row.Remove.Visibility = running || action.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 

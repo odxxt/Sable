@@ -38,7 +38,7 @@ public sealed class RowModel : System.ComponentModel.INotifyPropertyChanged
     public bool Shortcut { get; init; }
     public Visibility ActionVisibility => !Copied && !Started && !DeleteArmed && Available && (ModuleAction || Item.Appearance.HasAction) ? Visibility.Visible : Visibility.Collapsed;
     public bool RdpAction { get; init; }
-    private string DownloadLabel => Item.Field("clipboard") == "true" ? "Download clipboard link" : "Open Downloads";
+    private string DownloadLabel => Item.Field("clipboard") != "true" ? "Open Downloads" : Item.Field("format") == "Choose" ? "Check clipboard link" : "Download clipboard link";
     public bool DownloadAction => Item.ContentType == "module.sable.downloads";
     public bool TypeAction { get; init; }
     public bool NetworkAction { get; init; }
