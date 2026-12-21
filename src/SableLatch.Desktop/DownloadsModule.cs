@@ -66,19 +66,35 @@ public partial class MainWindow
             ReloadModuleProviders();
         SyncDownloadsTray();
         if (DownloadsEnabled) Downloads.SetUnlocked(vault.VaultId, isEnabled: true);
-        else downloadQueue?.Disable();
+        else { downloadDraft = null; downloadQueue?.Disable(); }
+    }
+
+    private void StartDownloadEntry(VaultItem entry)
+    {
+        if (!DownloadsEnabled || busy || entry.DeletedAt != null || !ModuleAvailable(entry)) return;
+        var format = entry.Field("format");
+        OpenDownloadPanel(entry.Field("clipboard") == "true" && format is "Video" or "MP3" or "Original audio" ? format : null);
     }
 
     private FrameworkElement BuildDownloadsFields(DeclarativeProvider provider, VaultItem? existing, Action<VaultItem> save)
     {
         var stack = new StackPanel();
         var label = Input(stack, "Name", existing?.Label ?? (editorSharedLabel.Length > 0 ? editorSharedLabel : provider.Descriptor.Name));
-        stack.Children.Add(Text("Open the Downloads queue from this entry. Links stay out of the entry.", 12, true));
+        var automatic = Check(stack, "Download the clipboard link on click", existing == null || existing.Field("clipboard") == "true");
+        var options = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        stack.Children.Add(options);
+        var format = DownloadSegments(options, "For video links", ["Video", "MP3", "Original audio"], existing?.Field("format"), _ => { });
+        options.Children.Add(Text("Uses the best available quality and your default folder. Sable reads one link only when you click this entry.", 11, true));
+        void UpdateOptions() => options.Visibility = automatic.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        automatic.Checked += (_, _) => UpdateOptions();
+        automatic.Unchecked += (_, _) => UpdateOptions();
+        UpdateOptions();
         if (existing is null) stack.Children.Add(Button("Open Downloads", ShowDownloads));
         VaultItem Capture()
         {
             var item = existing == null ? new VaultItem { ContentType = provider.Descriptor.Id, FolderId = folder,
-                Order = vault.Document!.Items.Count, Payload = JsonSerializer.SerializeToElement(new { }) } : Codec.Clone(existing);
+                Order = vault.Document!.Items.Count } : Codec.Clone(existing);
+            item.Payload = JsonSerializer.SerializeToElement(new { clipboard = automatic.IsChecked == true ? "true" : "false", format = format() });
             item.Label = label.Text.Trim();
             item.ModuleSchema = provider.Package.Manifest.SchemaFingerprint();
             return item;

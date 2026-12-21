@@ -14,7 +14,7 @@ public sealed class RowModel : System.ComponentModel.INotifyPropertyChanged
     public string CompactSubtitle => !Available ? Subtitle : Shortcut ? Subtitle.Replace("Shortcut · ", "", StringComparison.Ordinal) : Item.IsSensitive ? "Secret" : Subtitle;
     public required string Symbol { get; init; }
     public string IconKind { get; init; } = "note";
-    public string HoverDetails => Title + "\n" + (DownloadAction ? "Open Sable Downloads" : NetworkAction ? "Apply saved network settings" : TypeAction ? "Choose where to type clipboard text · Esc cancels" : Item.ClickBehavior == "run-copy" ? "Click to run and copy" : Item.ClickBehavior == "run" || Item.ClickBehavior == "auto" && Shortcut ? "Click to run" : Item.ContentType == "sable.login" ? "Copy username, then password" : "Click to copy") + (Item.Description.Length == 0 ? "" : "\n\n" + Item.Description);
+    public string HoverDetails => Title + "\n" + (DownloadAction ? DownloadLabel : NetworkAction ? "Apply saved network settings" : TypeAction ? "Choose where to type clipboard text · Esc cancels" : Item.ClickBehavior == "run-copy" ? "Click to run and copy" : Item.ClickBehavior == "run" || Item.ClickBehavior == "auto" && Shortcut ? "Click to run" : Item.ContentType == "sable.login" ? "Copy username, then password" : "Click to copy") + (Item.Description.Length == 0 ? "" : "\n\n" + Item.Description);
     public bool DeleteReady { get; set; }
     public bool DeleteArmed { get; set; }
     public bool Copied { get; set; }
@@ -38,11 +38,12 @@ public sealed class RowModel : System.ComponentModel.INotifyPropertyChanged
     public bool Shortcut { get; init; }
     public Visibility ActionVisibility => !Copied && !Started && !DeleteArmed && Available && (ModuleAction || Item.Appearance.HasAction) ? Visibility.Visible : Visibility.Collapsed;
     public bool RdpAction { get; init; }
+    private string DownloadLabel => Item.Field("clipboard") == "true" ? "Download clipboard link" : "Open Downloads";
     public bool DownloadAction => Item.ContentType == "module.sable.downloads";
     public bool TypeAction { get; init; }
     public bool NetworkAction { get; init; }
     private bool CopiesOnAction => Item.ClickBehavior == "run-copy" || Item.Appearance.CopiesOnRun || Item.ClickBehavior == "auto" && RdpAction && Item.Appearance.ConnectionCopies;
-    public string ActionLabel => DownloadAction ? "Open Downloads" : NetworkAction ? "Apply network change" : TypeAction ? "Type clipboard" : RdpAction ? (CopiesOnAction ? "Launch & copy password" : "Launch") : ModuleAction && Shortcut && CopiesOnAction ? "Run & copy password" : CopiesOnAction ? "Run & copy" : "Run";
+    public string ActionLabel => DownloadAction ? DownloadLabel : NetworkAction ? "Apply network change" : TypeAction ? "Type clipboard" : RdpAction ? (CopiesOnAction ? "Launch & copy password" : "Launch") : ModuleAction && Shortcut && CopiesOnAction ? "Run & copy password" : CopiesOnAction ? "Run & copy" : "Run";
     public Visibility ActionCopyVisibility => CopiesOnAction ? Visibility.Visible : Visibility.Collapsed;
     public string ActionIconKind => CopiesOnAction ? "run-copy" : "run";
     private bool MainClickRuns => DownloadAction || TypeAction || NetworkAction || Item.ClickBehavior is "run" or "run-copy" || Item.ClickBehavior != "copy" && Shortcut;
@@ -224,7 +225,7 @@ public partial class MainWindow
         if (busy || !vault.IsUnlocked || e.OriginalSource is not Button b || b.DataContext is not RowModel row) return;
         var action = b.Tag as string;
         if (action is "copy" or "entry-action" && row.Available && row.DownloadAction)
-        { ShowDownloads(); e.Handled = true; return; }
+        { StartDownloadEntry(row.Item); e.Handled = true; return; }
         if (action is "copy" or "entry-action" && row.Available && row.NetworkAction)
         {
             e.Handled = true;

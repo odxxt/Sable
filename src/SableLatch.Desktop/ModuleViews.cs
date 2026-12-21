@@ -292,7 +292,7 @@ public partial class MainWindow
     private void ShowModuleDetails(VaultItem item)
     {
         if (!vault.IsUnlocked || content.Find(item.ContentType) is not DeclarativeProvider provider || !ModuleAvailable(item) || vault.Document!.Settings.DisabledModules.Contains(item.ContentType)) return;
-        if (provider.Package.Manifest.Handler == "downloads") { ShowDownloads(); return; }
+        if (provider.Package.Manifest.Handler == "downloads") { StartDownloadEntry(item); return; }
         var stack = Form(item.Label, "", "module-details");
         stack.Children.Add(Text(provider.Descriptor.Name, 11, true));
         if (provider.Package.Manifest.Handler == "rdp")

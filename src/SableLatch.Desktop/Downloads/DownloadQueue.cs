@@ -44,6 +44,8 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
         public int Format { get; set; } = 1;
         public Guid Vault { get; set; }
         public string? Directory { get; set; }
+        // Keep just the latest completion in the protected per-vault snapshot.
+        public string? LastCompletedFile { get; set; }
         public List<DownloadJob> Jobs { get; set; } = [];
         public HashSet<Guid> RetiredWorkspaces { get; set; } = [];
     }
@@ -79,18 +81,31 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
 
     // A queue save or workspace cleanup may hold the lock. A visual refresh can
     // skip a frame instead of blocking input on the UI thread.
-    internal bool TrySnapshot(out IReadOnlyList<DownloadJob> jobs, out string? error)
+    internal bool TrySnapshot(out IReadOnlyList<DownloadJob> jobs, out string? error, out string? completedFile)
     {
         jobs = [];
+        completedFile = null;
         error = null;
         if (!Monitor.TryEnter(gate)) return false;
         try
         {
             jobs = Jobs;
             error = QueueError;
+            if (enabled && unlocked) completedFile = state?.LastCompletedFile;
             return true;
         }
         finally { Monitor.Exit(gate); }
+    }
+
+    internal void DismissCompletion(string shown)
+    {
+        lock (gate)
+        {
+            var queue = RequireQueue();
+            if (queue.LastCompletedFile != shown) return;
+            queue.LastCompletedFile = null;
+            try { Save(); } catch { queue.LastCompletedFile = shown; throw; }
+        }
     }
 
     public string DefaultDirectory
@@ -449,7 +464,11 @@ internal sealed class DownloadQueue(string vaultDirectory, string cacheDirectory
                 }
                 try
                 {
-                    if (result == DownloadJobState.Finished) state?.Jobs.Remove(job);
+                    if (result == DownloadJobState.Finished && state != null)
+                    {
+                        state.Jobs.Remove(job);
+                        state.LastCompletedFile = output;
+                    }
                     Save();
                     if (result == DownloadJobState.Finished) CleanupCompleted(job);
                 }

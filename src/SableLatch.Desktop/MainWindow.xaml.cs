@@ -210,6 +210,7 @@ public partial class MainWindow : Window
     {
         typing?.Cancel();
         openDownloadsOnUnlock = false;
+        downloadDraft = null;
         downloadQueue?.Lock();
         if (session.IsUnlocked) Audit(AuditEvent.Locked);
         epoch++; session.Lock(); ResetLoginCopy(); armedDelete = null;
@@ -312,6 +313,7 @@ public partial class MainWindow : Window
         ApplyTaskbarVisibility();
         closeChoicePicker?.Invoke();
         ResetSettingsDraft();
+        if (mode is "list" or "unlock" or "pin-unlock") returnToDownloads = false;
         if (mode != "editor") { editorDrafts.Clear(); editorSharedLabel = ""; editorTestedAction = null; }
         EraseEditors(); recordingShortcut = false; ErrorToast.Visibility = Visibility.Collapsed; Body.Content = element; screen = mode; formError = null;
         CloseContextMenu();

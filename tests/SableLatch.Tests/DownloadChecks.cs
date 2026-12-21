@@ -25,6 +25,14 @@ internal static class DownloadChecks
             "Preview requests require secure transport");
         check(probe == new DirectDownloadProbe("fixture.bin", data.LongLength, true), "Direct download probe reports the filename, size and strong validator");
 
+        using (var web = new DownloadFixture(data) { Page = true })
+        using (var webClient = new HttpClient(web))
+        using (var other = new DirectDownloadEngine(protector, webClient))
+        {
+            var page = await other.ProbeAsync(new Uri("https://example.com/looks-like-a-file.zip"), default);
+            check(!page.IsDownload, "An HTML landing page cannot trigger a clipboard download even with a ZIP suffix");
+        }
+
         var requested = new DirectDownloadRequest(Guid.NewGuid(), source, Path.Combine(directory, "resume.bin"),
             Sha256: Convert.ToHexString(SHA256.HashData(data)));
         using (var stop = new CancellationTokenSource())
@@ -172,6 +180,7 @@ internal static class DownloadChecks
     {
         internal List<(long? Start, string? IfRange)> Requests { get; } = [];
         internal string Tag = "\"fixture-v1\"";
+        internal bool Page;
         internal bool UseRanges = true, WrongRange, DropOneRange, ThrottleOnce;
         internal long? DeclaredLength;
         internal TimeSpan RetryAfter;
@@ -220,7 +229,8 @@ internal static class DownloadChecks
         {
             var response = new HttpResponseMessage(status) { Content = content };
             response.Headers.ETag = EntityTagHeaderValue.Parse(Tag);
-            content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileName = "fixture.bin" };
+            if (Page) content.Headers.ContentType = new MediaTypeHeaderValue("text/html");
+            else content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileName = "fixture.bin" };
             return response;
         }
     }

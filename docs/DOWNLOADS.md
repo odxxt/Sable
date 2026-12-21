@@ -2,11 +2,15 @@
 
 Open **Settings → Plugins & modules → GitHub catalog → Sable Downloads** and select **Install tools and enable**. The local preview includes the Downloads descriptor, so it can appear in the catalog before publication. Tool installation requires internet access. If you already enabled Downloads, it appears under **Installed**. You can disable it, verify the tools, or uninstall it there. Enablement is per vault and tools are shared under the same Windows account.
 
-Under **New entry → Extras → Sable Downloads**, give the launcher a name and select **Save entry**, or use **Open Downloads** once. The entry contains no source link. You can also right-click the tray icon and choose **Sable Downloads**. If locked, unlock first. The tray remembers visibility after the first unlock with this build.
+Under **New entry → Extras → Sable Downloads**, give the launcher a name and select **Save entry**, or use **Open Downloads** once. New entries default to **Download the clipboard link on click**. Pick **Video**, **MP3**, or **Original audio** for video links. The entry stores only these choices. Edit an older entry to turn on this option.
 
-Double-click the link box to paste, or type or paste normally. **Check link** detects the source. The single status line shows progress and elapsed time. Supported videos and small HTTPS JPEG/PNG images can show a thumbnail. Other files use a file-type badge. Previews are optional, kept in memory, and cleared when you leave the panel.
+Clicking an enabled entry reads the clipboard once, checks a single public link, and queues a compatible HTTPS download in the default folder. Video uses the best available quality. Plain HTTP still asks for confirmation. If the clipboard has no link or the site returns a web page, the link field highlights so you can paste another URL. An unfinished manual draft takes priority over clipboard input. Clear the link to start fresh.
 
-Select **Queue** above the bottom action to slide the queue over your current link. Select it again to return. Stop, restart, and removal confirmations replace the same button. **Keep** cancels the change. Finished jobs leave the queue automatically. Files remain at the chosen destination.
+You can also right-click the tray icon and choose **Sable Downloads**. If locked, unlock first. The tray remembers visibility after the first unlock with this build.
+
+Double-click the link box to paste, or type or paste normally. **Check link** detects the source. The single status line shows progress and elapsed time. Supported videos and small HTTPS JPEG/PNG images can show a thumbnail. Other files use a file-type badge. Visiting settings preserves the link, preview, checksum, output choices and trim edits in memory. Locking Sable clears the draft.
+
+Select **Queue** above the bottom action to slide the queue over your current link. Select it again to return. Stop, restart, and removal confirmations replace the same button. **Keep** cancels the change. Finished jobs leave the queue automatically. A **Done** row above **Queue** opens the containing folder. Only the latest completed path is kept in the protected queue until you open it or another job finishes.
 
 ## Direct files
 
@@ -18,7 +22,7 @@ Sable supports public HTTP and HTTPS links. HTTPS is preferred. Plain HTTP requi
 
 ## Clips and audio
 
-Check a public YouTube or Vimeo video link. Choose **Video**, **MP3**, or **Original audio** where available. The video quality slider snaps to supported resolutions and **Best available**. **Trim** shows two handles and editable whole-second **From** and **To** times. The final tick includes the last fraction of a second. Switch between **Fast cut** and **Exact cut** for trimmed video. Sable's video tools do all processing locally.
+Check a public YouTube or Vimeo video link. Choose **Video**, **MP3**, or **Original audio** where available. Quality buttons show **Best** and the available resolutions for that source. **Trim** shows two handles and editable whole-second **From** and **To** times. Drag the middle to move a selected range. Click the track to move the closer handle. Arrow keys adjust by one second, or five with Shift. The final tick includes the last fraction of a second. Switch between **Fast cut** and **Exact cut** for trimmed video. Sable's video tools do all processing locally.
 
 | Choice | What to expect |
 | --- | --- |
@@ -36,6 +40,6 @@ Some sites or individual videos may not support partial transfer. Sable can reus
 - Sable transfers one job at a time. When Sable locks, the running transfer can continue, its details are hidden, and the queued jobs wait. Any separate local conversion stage waits for unlock. Exiting Sable or disabling Downloads stops its workers and keeps recoverable progress.
 - The Windows Downloads folder is the default destination. Download settings accepts a different existing folder. Completed files and their partial data are ordinary files outside the vault. They are not included in vault backups. The queue and direct resume record use Windows device protection. A queue copied to another machine or account may be unreadable there.
 - **Clear unused cache** shows the space available to reclaim after a job or its temporary files are retired. It skips active, queued, paused, and failed jobs until you remove the job from the queue. Removing a queue entry does not delete a completed file.
-- **Verify video tools** checks the pinned copies and repairs them from their verified sources where needed. Tool updates are delivered in a compatible Sable build. Sable does not request browser cookies, install a browser extension, or read the clipboard until you explicitly paste.
+- **Verify video tools** checks the pinned copies and repairs them from their verified sources where needed. Tool updates are delivered in a compatible Sable build. Sable does not request browser cookies, install a browser extension, or monitor clipboard changes for downloads. Clipboard input requires a paste or an explicit click on an entry with automatic downloading enabled.
 
 [yt-dlp license information](https://github.com/yt-dlp/yt-dlp#licensing) · [FFmpeg license information](https://ffmpeg.org/legal.html) · [Deno license](https://github.com/denoland/deno/blob/main/LICENSE.md)

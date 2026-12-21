@@ -52,12 +52,20 @@ internal static class DownloadQueueChecks
             reopened.SetUnlocked(id, isEnabled: true);
             check(reopened.Jobs.Count == 0 && reopened.DefaultDirectory == destination,
                 "Finished jobs stay out of the queue after exit and the destination is retained");
+            var last = Path.Combine(destination, "second.txt");
+            reopened.DismissCompletion(Path.Combine(destination, "first.txt"));
+            check(reopened.TrySnapshot(out _, out _, out var finished) && finished == last,
+                "Only the latest completion remains and a stale click cannot dismiss it");
             var freed = reopened.ClearUnusedCache();
             check(freed == 0 && File.Exists(Path.Combine(destination, "first.txt")),
                 "Retiring jobs and clearing cache leave completed outputs alone");
             reopened.Lock();
-            check(reopened.Jobs.Count == 0, "Lock hides a restored queue");
+            check(reopened.TrySnapshot(out var locked, out _, out var hidden) && locked.Count == 0 && hidden == null,
+                "Lock hides a restored queue and the completed path");
             reopened.SetUnlocked(id, isEnabled: true);
+            reopened.DismissCompletion(last);
+            check(reopened.TrySnapshot(out _, out _, out var cleared) && cleared == null && File.Exists(last),
+                "Opening a completion clears the notice without affecting the output");
             reopened.EnqueueVideo(new Uri("https://www.youtube.com/watch?v=abcdefghijk"), "clip", "best", null, null, DownloadVideoMode.Fast);
             await Until(() => reopened.Jobs.Any(j => j.Kind == DownloadJobKind.Video && j.State == DownloadJobState.Failed));
             var clip = reopened.Jobs.Single(j => j.Kind == DownloadJobKind.Video);

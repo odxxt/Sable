@@ -10,6 +10,7 @@ namespace SableLatch.Core.Downloads;
 public sealed record DirectDownloadProbe(string SuggestedFileName, long? Length, bool SupportsResume)
 {
     public Uri? PreviewImage { get; init; }
+    public bool IsDownload { get; init; } = true;
 }
 public sealed record DirectDownloadRequest(Guid JobId, Uri Url, string OutputPath, bool Restart = false, string? Sha256 = null,
     bool RetainCompletion = false);
@@ -79,9 +80,22 @@ public sealed class DirectDownloadEngine : IDisposable
             Uri.UnescapeDataString(initial.Address.Segments.LastOrDefault() ?? "download");
         return new(DownloadFileName.Sanitize(name.Trim('"')), initial.Length, initial.ETag != null)
         {
+            IsDownload = IsFileResponse(headers, name),
             PreviewImage = initial.Address.Scheme == "https" && initial.Length is > 0 and <= 524288 &&
                 headers.ContentType?.MediaType is "image/png" or "image/jpeg" ? initial.Address : null
         };
+    }
+
+    private static bool IsFileResponse(HttpContentHeaders headers, string name)
+    {
+        // A successful HTTP status can also mean a landing page or a sign-in form.
+        if (string.Equals(headers.ContentDisposition?.DispositionType, "attachment", StringComparison.OrdinalIgnoreCase)) return true;
+        var type = headers.ContentType?.MediaType?.ToLowerInvariant();
+        if (type is "text/html" or "application/xhtml+xml") return false;
+        if (type != null && (type.StartsWith("audio/") || type.StartsWith("video/") || type.StartsWith("image/") ||
+            type is "application/pdf" or "application/zip" or "application/octet-stream" or "application/gzip")) return true;
+        return Path.GetExtension(name.Trim('"')).ToLowerInvariant() is not
+            ("" or ".htm" or ".html" or ".php" or ".asp" or ".aspx" or ".jsp" or ".xhtml");
     }
 
     public void Discard(DirectDownloadRequest request)

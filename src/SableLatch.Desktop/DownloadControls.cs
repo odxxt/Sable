@@ -62,28 +62,46 @@ public partial class MainWindow
         }
     }
 
-    private static DockPanel DownloadTitle(TextBlock name, out Border preview, bool video, string file = "")
+    private static Grid DownloadTitle(TextBlock name, out Border preview, bool video, string file = "", string? subtitle = null)
     {
-        var title = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var title = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+        title.ColumnDefinitions.Add(new() { Width = new GridLength(37, GridUnitType.Star) });
+        title.ColumnDefinitions.Add(new() { Width = new GridLength(63, GridUnitType.Star) });
         var extension = Path.GetExtension(file).TrimStart('.');
         var badge = !video && extension.Length is >= 1 and <= 5 && extension.All(char.IsAsciiLetterOrDigit);
         preview = new Border
         {
-            Width = 48, Height = 30, CornerRadius = new CornerRadius(5),
-            Background = (Brush)Application.Current.FindResource("HoverSurface"), Margin = new Thickness(0, 0, 8, 0),
+            Height = 60, CornerRadius = new CornerRadius(7),
+            Background = (Brush)Application.Current.FindResource("HoverSurface"),
             Child = new TextBlock
             {
                 Text = badge ? extension.ToUpperInvariant() : video ? "\uE714" : "\uE8A5",
-                FontSize = badge ? 10 : 14, FontFamily = new FontFamily(badge ? "Segoe UI" : "Segoe MDL2 Assets"),
+                FontSize = badge ? 12 : 18, FontFamily = new FontFamily(badge ? "Segoe UI" : "Segoe MDL2 Assets"),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             }
         };
+        preview.SizeChanged += (sender, e) =>
+        {
+            if (e.WidthChanged && sender is Border box && e.NewSize.Width > 0)
+                box.Height = Math.Round(e.NewSize.Width * 9 / 16);
+        };
         title.Children.Add(preview);
         name.VerticalAlignment = VerticalAlignment.Center;
+        var description = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+        Grid.SetColumn(description, 1);
+        name.MaxHeight = subtitle == null ? 54 : 36;
+        name.TextWrapping = TextWrapping.Wrap;
         name.Margin = new Thickness(0);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         name.ToolTip = name.Text;
-        title.Children.Add(name);
+        description.Children.Add(name);
+        if (subtitle != null)
+        {
+            var meta = Text(subtitle, 11, true);
+            meta.Margin = new Thickness(0, 3, 0, 0);
+            description.Children.Add(meta);
+        }
+        title.Children.Add(description);
         return title;
     }
 
@@ -128,73 +146,93 @@ public partial class MainWindow
         return image;
     }
 
-    private Func<bool> DownloadCutSwitch(StackPanel host, Action changed)
+    private Func<string> DownloadSegments(StackPanel host, string label, IReadOnlyList<string> options,
+        string? initial, Action<string> changed, int maxColumns = 4)
     {
-        var track = new Grid { Height = 32, FlowDirection = FlowDirection.LeftToRight };
+        if (options.Count == 0) throw new ArgumentException("At least one choice is needed.");
+        if (label.Length > 0)
+        {
+            var caption = Text(label, 11, true);
+            caption.Margin = new Thickness(0, 0, 0, 5);
+            host.Children.Add(caption);
+        }
+        var selected = Math.Max(0, options.ToList().IndexOf(initial ?? ""));
+        var rows = (options.Count + maxColumns - 1) / maxColumns;
+        var track = new Grid { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
         var position = new TranslateTransform();
         var highlight = new Border
         {
-            HorizontalAlignment = HorizontalAlignment.Left, Background = (Brush)FindResource("HoverSurface"),
-            CornerRadius = new CornerRadius(7), RenderTransform = position
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Background = (Brush)FindResource("Line"), CornerRadius = new CornerRadius(7),
+            RenderTransform = position, IsHitTestVisible = false, Height = 30
         };
         track.Children.Add(highlight);
-        var labels = new UniformGrid { Columns = 2 };
-        track.Children.Add(labels);
-        var fast = new RadioButton { Content = "Fast cut", IsChecked = true, Style = (Style)FindResource("DownloadSegment") };
-        var exact = new RadioButton { Content = "Exact cut", Style = fast.Style };
-        labels.Children.Add(fast);
-        labels.Children.Add(exact);
+        var buttons = new List<RadioButton>();
+        var list = new StackPanel();
+        var pointer = false;
+        var group = Guid.NewGuid().ToString("N");
+        for (int row = 0; row < rows; row++)
+        {
+            int columns = (options.Count - buttons.Count + rows - row - 1) / (rows - row);
+            var line = new UniformGrid { Columns = columns, Height = 32 };
+            list.Children.Add(line);
+            for (int column = 0; column < columns; column++)
+            {
+                int index = buttons.Count;
+                var button = new RadioButton
+                {
+                    GroupName = group, Content = options[index], FontSize = 11.5,
+                    Style = (Style)FindResource("DownloadSegment"), IsChecked = index == selected
+                };
+                button.Checked += (_, _) =>
+                {
+                    selected = index;
+                    PlaceHighlight(pointer);
+                    pointer = false;
+                    changed(options[index]);
+                };
+                // WPF raises Checked after releasing the mouse, so remember the input method.
+                button.PreviewMouseLeftButtonDown += (_, _) => pointer = true;
+                button.PreviewKeyDown += (_, _) => pointer = false;
+                line.Children.Add(button);
+                buttons.Add(button);
+            }
+        }
+        track.Children.Add(list);
+        track.SizeChanged += (_, _) => PlaceHighlight(false);
         host.Children.Add(new Border
         {
             Background = (Brush)FindResource("ControlSurface"), Padding = new Thickness(2),
-            CornerRadius = new CornerRadius(9), Child = track, Margin = new Thickness(0, 0, 0, 6)
+            CornerRadius = new CornerRadius(9), Child = track, Margin = new Thickness(0, 0, 0, 10)
         });
-        track.SizeChanged += (_, _) => { highlight.Width = track.ActualWidth / 2; Move(false); };
-        fast.Checked += (_, _) => Move(true);
-        exact.Checked += (_, _) => Move(true);
-        return () => exact.IsChecked == true;
+        return () => options[selected];
 
-        void Move(bool animate)
+        void PlaceHighlight(bool animate)
         {
-            var previous = position.X;
+            var target = buttons[selected];
+            if (target.ActualWidth <= 0) return;
+            var point = target.TranslatePoint(new Point(1, 1), track);
+            var x = position.X;
+            var y = position.Y;
+            highlight.Width = Math.Max(0, target.ActualWidth - 2);
             position.BeginAnimation(TranslateTransform.XProperty, null);
-            position.X = exact.IsChecked == true ? track.ActualWidth / 2 : 0;
+            position.BeginAnimation(TranslateTransform.YProperty, null);
+            position.X = point.X;
+            position.Y = point.Y;
             if (animate && SystemParameters.ClientAreaAnimation)
-                position.BeginAnimation(TranslateTransform.XProperty, DownloadMotion(previous, position.X, 145));
-            if (animate) changed();
+            {
+                position.BeginAnimation(TranslateTransform.XProperty, DownloadMotion(x, point.X, 150));
+                position.BeginAnimation(TranslateTransform.YProperty, DownloadMotion(y, point.Y, 150));
+            }
         }
     }
 
-    private Func<string> DownloadQuality(StackPanel host, IReadOnlyList<DownloadVideoQuality> choices)
+    private Func<string> DownloadQuality(StackPanel host, IReadOnlyList<DownloadVideoQuality> choices, ClipDraft draft)
     {
         if (choices.Count == 0) return () => "best";
-        var caption = Text("Quality", 11, true);
-        caption.Margin = new Thickness(0);
-        caption.VerticalAlignment = VerticalAlignment.Center;
-        var value = Text(choices[0].Label, 12);
-        value.Margin = new Thickness(0);
-        value.HorizontalAlignment = HorizontalAlignment.Right;
-        var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-        row.Children.Add(caption);
-        row.Children.Add(value);
-        host.Children.Add(row);
-        if (choices.Count == 1) return () => choices[0].Id;
-        var slider = new Slider
-        {
-            Minimum = 0, Maximum = choices.Count - 1, Value = choices.Count - 1, SmallChange = 1, LargeChange = 1,
-            IsSnapToTickEnabled = true, TickFrequency = 1, IsMoveToPointEnabled = true,
-            Style = (Style)FindResource("DownloadQualitySlider"), FlowDirection = FlowDirection.LeftToRight,
-            Margin = new Thickness(0, 0, 0, 3)
-        };
-        DownloadVideoQuality Current() => choices[choices.Count - 1 - (int)Math.Round(slider.Value)];
-        void Describe()
-        {
-            value.Text = Current().Label;
-            AutomationProperties.SetName(slider, "Quality · " + value.Text);
-        }
-        slider.ValueChanged += (_, _) => Describe();
-        Describe();
-        host.Children.Add(slider);
-        return () => Current().Id;
+        var options = choices.ToDictionary(q => q.Id == "best" ? "Best" : q.Label, q => q.Id);
+        var initial = options.FirstOrDefault(pair => pair.Value == draft.Quality).Key;
+        var read = DownloadSegments(host, "Quality", options.Keys.ToArray(), initial, label => draft.Quality = options[label]);
+        return () => options[read()];
     }
 }

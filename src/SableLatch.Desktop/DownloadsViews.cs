@@ -6,14 +6,41 @@ using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using SableLatch.Desktop.Downloads;
+using SableLatch.Core.Downloads;
 
 namespace SableLatch.Desktop;
 
 public partial class MainWindow
 {
-    private void ShowDownloads()
+    // An unfinished link belongs to this unlocked session only. Do not retain controls,
+    // pending network operations or HTTP consent across pages.
+    private sealed class DownloadDraft
+    {
+        public string Link = "";
+        public DirectDownloadProbe? File;
+        public DownloadVideoInfo? Video;
+        public ImageSource? Image;
+        public string Checksum = "";
+        public bool ShowChecksum, Expanded, Autofilled;
+        public double Scroll;
+        public ClipDraft Clip = new();
+    }
+
+    private sealed class ClipDraft
+    {
+        public string Format = "Video", Quality = "best";
+        public string? From, To;
+        public bool Trim, Exact;
+    }
+
+    private DownloadDraft? downloadDraft;
+    private void ShowDownloads() => OpenDownloadPanel(null);
+
+    private void OpenDownloadPanel(string? clipboardFormat, Func<string>? readClipboard = null)
     {
         if (!vault.IsUnlocked || !DownloadsEnabled) return;
+        returnToDownloads = false;
+        var draft = downloadDraft ??= new DownloadDraft();
         var settings = Button("\uE713", () => ShowDownloadSettings(ShowDownloads));
         settings.Style = (Style)FindResource("IconButton");
         settings.Width = settings.Height = 32;
@@ -32,6 +59,8 @@ public partial class MainWindow
         hint.HorizontalAlignment = HorizontalAlignment.Right;
         stack.Children.Add(new Grid { Children = { caption, hint } });
         var link = DownloadLinkInput("Download link");
+        link.Text = draft.Link;
+        link.Tag = "quiet-validation";
         link.Margin = new Thickness(0, 0, 0, 6);
         stack.Children.Add(link);
         var notice = new DownloadStatusLine((Brush)FindResource("Muted"));
@@ -39,7 +68,7 @@ public partial class MainWindow
         var review = new StackPanel();
         stack.Children.Add(review);
         var queueMessage = Text("", 11, true);
-        var queueHost = new StackPanel { Margin = new Thickness(4, 4, 4, 0) };
+        var queueHost = new StackPanel { Margin = new Thickness(0) };
         var empty = Text("No pending downloads.", 11, true);
         queueHost.Children.Add(queueMessage);
         queueHost.Children.Add(empty);
@@ -49,19 +78,27 @@ public partial class MainWindow
         {
             Content = queueHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            RenderTransform = slide, Background = Brushes.Transparent
+            Background = Brushes.Transparent
         };
         SmoothScrolling.UseShortWheelMotion(drawer);
-        var overlay = new Grid { ClipToBounds = true, Visibility = Visibility.Collapsed, Children = { drawer } };
+        var sheet = new Border
+        {
+            Background = (Brush)FindResource("PickerSurface"), CornerRadius = new CornerRadius(14),
+            Margin = new Thickness(4, 0, 4, 0), Padding = new Thickness(12),
+            RenderTransform = slide, Child = drawer
+        };
+        var overlay = new Grid { ClipToBounds = true, Visibility = Visibility.Collapsed, Children = { sheet } };
         Grid.SetRow(overlay, 2);
         page.Children.Add(overlay);
         var expanded = false;
         var toggle = Button("", () => { });
         toggle.Margin = new Thickness(0);
-        toggle.Padding = new Thickness(5, 5, 6, 5);
+        toggle.Background = (Brush)FindResource("PickerSurface");
+        toggle.Padding = new Thickness(12, 8, 12, 8);
+        toggle.MinHeight = 34;
         toggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         var arrow = new TextBlock { FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 10,
-            Text = "\uE70E", Width = 20, VerticalAlignment = VerticalAlignment.Center };
+            Text = "\uE70E", Width = 16, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
         var summary = Text("", 11, true);
         summary.Margin = new Thickness(0);
         summary.TextWrapping = TextWrapping.NoWrap;
@@ -70,7 +107,40 @@ public partial class MainWindow
         var heading = Text("Queue", 12);
         heading.Margin = new Thickness(0, 0, 10, 0);
         toggle.Content = new DockPanel { Children = { arrow, heading, summary } };
+        string? completedPath = null;
+        var completedLabel = Text("", 11);
+        completedLabel.TextWrapping = TextWrapping.NoWrap;
+        completedLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+        completedLabel.Margin = new Thickness(0);
+        var completed = Button("", () => { });
+        void OpenCompletedFolder()
+        {
+            if (!Current() || completedPath == null) return;
+            try
+            {
+                var folderPath = Path.GetDirectoryName(completedPath);
+                if (folderPath == null || !Path.IsPathFullyQualified(folderPath) || !Directory.Exists(folderPath))
+                    throw new DirectoryNotFoundException();
+                // Always open the containing directory. Never execute the downloaded file.
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+                    { UseShellExecute = false, ArgumentList = { folderPath } });
+                Downloads.DismissCompletion(completedPath);
+                Refresh();
+            }
+            catch (Exception ex) when (IsDownloadUiError(ex) || ex is System.ComponentModel.Win32Exception)
+            { ShowError("Could not open the download folder. Check that it is still available."); }
+        }
+        completed.Visibility = Visibility.Collapsed;
+        completed.Margin = new Thickness(0, 0, 0, 4);
+        completed.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        completed.Padding = new Thickness(12, 6, 12, 6);
+        var folderIcon = new TextBlock { Text = "\uE8B7", FontFamily = new FontFamily("Segoe MDL2 Assets"),
+            Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(folderIcon, Dock.Right);
+        completed.Content = new DockPanel { Children = { folderIcon, completedLabel } };
         var thumbnails = new Dictionary<Guid, ImageSource>();
+        var pendingImages = new Dictionary<Border, Guid>();
         Border? preview = null;
         CancellationTokenSource? imageRequest = null;
         var elapsed = new System.Diagnostics.Stopwatch();
@@ -89,16 +159,17 @@ public partial class MainWindow
             currentLabel = value;
             if (!expanded) primary.Content = value;
         }
+        completed.Click += (_, _) => OpenCompletedFolder();
         toggle.Click += (_, _) => SetQueueOpen(!expanded);
         primary.Click += async (_, _) => await Submit();
         PageAction(primary);
         pageFooter!.Content = null;
-        pageFooter.Content = new StackPanel { Children = { toggle, primary } };
+        pageFooter.Content = new StackPanel { Children = { completed, toggle, primary } };
 
         void SetQueueOpen(bool open)
         {
             if (expanded == open) return;
-            expanded = open;
+            draft.Expanded = expanded = open;
             primary.Content = open ? "Back to link" : currentLabel;
             primary.IsEnabled = open || inspecting == null;
             arrow.Text = open ? "\uE70D" : "\uE70E";
@@ -146,10 +217,19 @@ public partial class MainWindow
             try
             {
                 var image = await LoadThumbnailAsync(uri, request.Token);
-                if (Current() && !request.IsCancellationRequested && image != null && preview == target)
+                if (!Current() || request.IsCancellationRequested || image == null) return;
+                if (pendingImages.TryGetValue(target, out var jobId))
+                {
+                    thumbnails[jobId] = image;
+                    if (cards.TryGetValue(jobId, out var card)) PaintThumbnail(card.Preview, image);
+                }
+                else if (preview == target)
+                {
+                    draft.Image = image;
                     PaintThumbnail(target, image);
+                }
             }
-            finally { if (imageRequest == request) imageRequest = null; }
+            finally { pendingImages.Remove(target); if (imageRequest == request) imageRequest = null; }
         }
 
         void ClearReview()
@@ -168,7 +248,22 @@ public partial class MainWindow
             if (Current()) ShowNotice("");
         }
 
-        link.TextChanged += (_, _) => ClearReview();
+        link.TextChanged += (_, _) =>
+        {
+            if (clearingEditors || !Current()) return;
+            draft.Link = link.Text;
+            draft.Autofilled = false;
+            draft.File = null;
+            draft.Video = null;
+            draft.Clip = new();
+            draft.Image = null;
+            draft.Checksum = "";
+            draft.ShowChecksum = false;
+            draft.Scroll = 0;
+            link.ToolTip = "Double-click to paste a link";
+            AutomationProperties.SetHelpText(link, "");
+            ClearReview();
+        };
         AutomationProperties.SetName(toggle, "Expand queue");
         var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
         timer.Tick += (_, _) => Refresh();
@@ -188,14 +283,122 @@ public partial class MainWindow
             // SetBody clears text inputs. Release metadata and detail controls at the same time.
             review.Children.Clear();
         };
+        if (TryDownloadLink(link.Text, out var savedSource) && (draft.File != null || draft.Video != null))
+        {
+            try { BuildReview(savedSource, restoring: true); }
+            catch (Exception ex) when (IsDownloadUiError(ex))
+            {
+                ClearReview();
+                ShowNotice("Check the link again to refresh this download.");
+            }
+        }
+        if (draft.Scroll > 0) editor.ScrollToVerticalOffset(draft.Scroll);
+        editor.ScrollChanged += (_, e) =>
+        {
+            if (Current() && ReferenceEquals(e.OriginalSource, editor)) draft.Scroll = editor.VerticalOffset;
+        };
         Refresh();
         if (stack.IsVisible) timer.Start();
+        if (draft.Expanded && clipboardFormat == null) SetQueueOpen(true);
+        if (clipboardFormat != null)
+        {
+            draft.Expanded = false;
+            if (draft.Autofilled && draft.File == null && draft.Video == null) link.Clear();
+            if (link.Text.Length > 0)
+            {
+                ShowNotice("Your draft is still here. Clear it before using a new clipboard link.");
+                return;
+            }
+            string text;
+            try { text = (readClipboard ?? TypeClipboardReader.Read)().Trim(); }
+            catch (Exception ex) when (ex is InvalidOperationException or ExternalException) { text = ""; }
+            if (!TryDownloadLink(text, out _) || text.Any(char.IsWhiteSpace))
+            {
+                RejectLink("Paste a direct file or public video link.");
+                return;
+            }
+            link.Text = text;
+            draft.Autofilled = true;
+            link.CaretIndex = text.Length;
+            draft.Clip.Format = clipboardFormat;
+            _ = Submit(automatic: true);
+        }
+
+        void RejectLink(string message)
+        {
+            if (!Current()) return;
+            if (expanded) SetQueueOpen(false);
+            ShowNotice(message);
+            editor.ScrollToTop();
+            void Feedback()
+            {
+                if (!Current()) return;
+                RejectInput(link, message);
+                link.SelectAll();
+            }
+            if (link.IsLoaded) Feedback();
+            else link.Loaded += (_, _) => Feedback();
+        }
+
+        void BuildReview(Uri source, bool restoring)
+        {
+            review.Children.Clear();
+            Uri? image;
+            if (draft.Video is { } videoInfo)
+            {
+                review.Children.Add(DownloadTitle(Text(videoInfo.Title, 13), out preview, true, subtitle: ClipTimestamp(videoInfo.Duration)));
+                image = videoInfo.Thumbnail;
+                videoSelection = BuildVideoDownloadReview(review, videoInfo, SetLabel, draft.Clip);
+            }
+            else if (draft.File is { } info)
+            {
+                fileName = info.SuggestedFileName;
+                var fileDetails = info.Length is long size
+                    ? FileSize(size) + (info.SupportsResume ? " · Can resume" : " · May need to restart")
+                    : "File size unknown · May need to restart";
+                review.Children.Add(DownloadTitle(Text(fileName, 13), out preview, false, fileName, fileDetails));
+                image = info.PreviewImage;
+                var advanced = new Expander { Header = "Verify a checksum", IsExpanded = draft.ShowChecksum,
+                    Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 6) };
+                advanced.Expanded += (_, _) => draft.ShowChecksum = true;
+                advanced.Collapsed += (_, _) => draft.ShowChecksum = false;
+                var checks = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };
+                var hash = Input(checks, "SHA-256 (optional)", draft.Checksum);
+                hash.MaxLength = 64;
+                hash.Margin = new Thickness(0, 0, 0, 3);
+                hash.TextChanged += (_, _) => { if (!clearingEditors && Current()) draft.Checksum = hash.Text; };
+                checksum = hash;
+                advanced.Content = checks;
+                review.Children.Add(advanced);
+                SetLabel("Add download");
+            }
+            else return;
+            if (draft.Image != null) PaintThumbnail(preview, draft.Image);
+            else if (!restoring) _ = PreviewAsync(image, preview);
+            var path = Downloads.DefaultDirectory;
+            var destination = Text("Save to " + (path.Length > 38 ? "…\\" + Path.GetFileName(path) : path), 11, true);
+            destination.TextWrapping = TextWrapping.NoWrap;
+            destination.TextTrimming = TextTrimming.CharacterEllipsis;
+            destination.ToolTip = path;
+            review.Children.Add(destination);
+            reviewedSource = source;
+            ShowNotice("");
+        }
 
         void Refresh()
         {
             if (!Current()) return;
             if (elapsed.IsRunning && (int)elapsed.Elapsed.TotalSeconds != lastSeconds) ShowStage(stage);
-            if (!Downloads.TrySnapshot(out var jobs, out var queueError)) return;
+            if (!Downloads.TrySnapshot(out var jobs, out var queueError, out var latest)) return;
+            if (completedPath != latest)
+            {
+                completedPath = latest;
+                completed.Visibility = latest == null ? Visibility.Collapsed : Visibility.Visible;
+                completedLabel.Text = latest == null ? "" : "✓  Done  ·  " + Path.GetFileName(latest);
+                completed.ToolTip = latest == null ? null : "Open folder · " + latest;
+                AutomationProperties.SetName(completed, completedLabel.Text + " · Open folder");
+                if (latest != null && !elapsed.IsRunning && notice.Text == "Added to the queue.") ShowNotice("");
+            }
             var active = jobs.FirstOrDefault(job => job.State == DownloadJobState.Downloading);
             var percent = active?.Fraction ?? (active is { Total: > 0 } ? (double)active.Received / active.Total : null);
             var count = jobs.Count == 1 ? "1 job" : $"{jobs.Count} jobs";
@@ -236,21 +439,20 @@ public partial class MainWindow
             }
         }
 
-        async Task Submit()
+        async Task Submit(bool automatic = false)
         {
             if (!Current()) return;
             if (expanded) { SetQueueOpen(false); return; }
             if (inspecting != null) return;
             if (!TryDownloadLink(link.Text, out var source))
             {
-                ShowNotice("Enter a complete HTTPS or HTTP link.");
-                link.Focus();
+                RejectLink("Enter a complete HTTPS or HTTP link.");
                 return;
             }
             var video = DownloadVideoEngine.Supports(source);
             if (!video && source.IdnHost is "youtube.com" or "www.youtube.com" or "m.youtube.com" or "youtu.be" or "vimeo.com" or "www.vimeo.com" or "player.vimeo.com")
             {
-                ShowNotice("Use an HTTPS link to a public YouTube or Vimeo video.");
+                RejectLink("Use an HTTPS link to a public YouTube or Vimeo video.");
                 return;
             }
             if (source.Scheme == Uri.UriSchemeHttp && allowedHttp != source)
@@ -260,7 +462,9 @@ public partial class MainWindow
                 SetLabel("Continue over HTTP");
                 return;
             }
-            if (source == reviewedSource)
+            if (source == reviewedSource) { EnqueueReviewed(); return; }
+
+            void EnqueueReviewed()
             {
                 try
                 {
@@ -282,6 +486,11 @@ public partial class MainWindow
                         jobId = Downloads.EnqueueDirect(source, string.IsNullOrEmpty(expected) ? null : expected, fileName, allowedHttp == source);
                     }
                     if (preview?.Background is ImageBrush { ImageSource: { } image }) thumbnails[jobId] = image;
+                    else if (preview != null && imageRequest != null)
+                    {
+                        pendingImages[preview] = jobId;
+                        imageRequest = null;
+                    }
                     link.Clear();
                     ShowNotice("Added to the queue.");
                     Refresh();
@@ -290,7 +499,6 @@ public partial class MainWindow
                 {
                     ShowNotice("Could not queue this download. Check the destination and queue space.");
                 }
-                return;
             }
 
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(sessionCancellation.Token);
@@ -314,34 +522,27 @@ public partial class MainWindow
                     }
                     var info = await Downloads.Video.ProbeAsync(source, cancel.Token, progress);
                     if (!Current() || cancel.IsCancellationRequested) return;
-                    review.Children.Add(DownloadTitle(Text(info.Title, 13), out preview, true));
-                    _ = PreviewAsync(info.Thumbnail, preview);
-                    videoSelection = BuildVideoDownloadReview(review, info, SetLabel);
+                    draft.Video = info;
+                    if (automatic && (draft.Clip.Format == "Video" ? info.Qualities.Count == 0 : !info.HasAudio))
+                    {
+                        draft.Video = null;
+                        RejectLink("This source lacks the selected format. Paste another link or check it manually.");
+                        return;
+                    }
                 }
                 else
                 {
                     var info = await Downloads.ProbeDirectAsync(source, cancel.Token, progress);
                     if (!Current() || cancel.IsCancellationRequested) return;
-                    fileName = info.SuggestedFileName;
-                    review.Children.Add(DownloadTitle(Text(fileName, 13), out preview, false, fileName));
-                    _ = PreviewAsync(info.PreviewImage, preview);
-                    review.Children.Add(Text(info.Length is long size
-                        ? FileSize(size) + (info.SupportsResume ? " · Can resume" : " · May need to restart")
-                        : (info.SupportsResume ? "Can resume" : "File size unknown · May need to restart"), 11, true));
-                    var advanced = new Expander { Header = "Verify a checksum", Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 6) };
-                    var checks = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };
-                    checksum = Input(checks, "SHA-256 (optional)");
-                    checksum.MaxLength = 64;
-                    checksum.Margin = new Thickness(0, 0, 0, 3);
-                    advanced.Content = checks;
-                    review.Children.Add(advanced);
-                    SetLabel("Add download");
+                    if (!info.IsDownload)
+                    {
+                        RejectLink("This looks like a page. Paste a direct file or public video link.");
+                        return;
+                    }
+                    draft.File = info;
                 }
-                var destination = Text("Save to " + Downloads.DefaultDirectory, 11, true);
-                destination.ToolTip = Downloads.DefaultDirectory;
-                review.Children.Add(destination);
-                reviewedSource = source;
-                ShowNotice("");
+                BuildReview(source, restoring: false);
+                if (automatic && Current() && !cancel.IsCancellationRequested) EnqueueReviewed();
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
             catch (Exception ex) when (IsDownloadUiError(ex))
@@ -350,7 +551,7 @@ public partial class MainWindow
                 {
                     review.Children.Clear();
                     SetLabel("Check link");
-                    ShowNotice(video ? "Could not read this video. Check that the link is public and supported." : "Could not read this file. Check the link and try again.");
+                    RejectLink(video ? "Could not read this video. Check that the link is public and supported." : "Could not read this file. Check the link and try again.");
                 }
             }
             finally
@@ -378,7 +579,7 @@ public partial class MainWindow
             {
                 var text = Clipboard.GetText().Trim();
                 if (!TryDownloadLink(text, out _) || text.Any(char.IsWhiteSpace))
-                { ShowError("Copy a single HTTP or HTTPS link first."); return; }
+                { RejectInput(input, "Copy a single HTTP or HTTPS link first."); return; }
                 input.Text = text;
                 input.Focus();
                 input.CaretIndex = text.Length;
@@ -392,7 +593,7 @@ public partial class MainWindow
 
     private static bool TryDownloadLink(string value, out Uri source)
     {
-        if (value.Length <= 4096 && Uri.TryCreate(value.Trim(), UriKind.Absolute, out var candidate) &&
+        if (value.Length <= 4096 && !value.Trim().Any(char.IsWhiteSpace) && Uri.TryCreate(value.Trim(), UriKind.Absolute, out var candidate) &&
             (candidate.Scheme == Uri.UriSchemeHttps || candidate.Scheme == Uri.UriSchemeHttp) && candidate.Host.Length > 0 &&
             candidate.UserInfo.Length == 0)
         {
@@ -412,7 +613,8 @@ public partial class MainWindow
     }
 
     private static bool IsDownloadUiError(Exception error) => error is IOException or InvalidDataException or InvalidOperationException or ArgumentException
-        or UnauthorizedAccessException or HttpRequestException or ExternalException or OperationCanceledException;
+        or UnauthorizedAccessException or HttpRequestException or ExternalException or OperationCanceledException
+        or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException or FormatException;
 
     private void ShowDownloadsModuleSettings(ModulePackage package)
     {
@@ -534,8 +736,8 @@ public partial class MainWindow
         var body = new StackPanel();
         var border = new Border
         {
-            Child = body, Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 5),
-            Background = (Brush)FindResource("ControlSurface"), CornerRadius = new CornerRadius(7)
+            Child = body, Padding = new Thickness(0, 2, 0, 8), Margin = new Thickness(0, 0, 0, 6),
+            BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(0, 0, 0, 1)
         };
         var name = Text("", 12);
         name.Margin = new Thickness(0, 0, 0, 2);
@@ -746,42 +948,63 @@ public partial class MainWindow
 
     private sealed record DownloadVideoSelection(string Name, string QualityId, TimeSpan? From, TimeSpan? To, DownloadVideoMode Mode);
 
-    private Func<DownloadVideoSelection?> BuildVideoDownloadReview(StackPanel review, DownloadVideoInfo info, Action<string> labelChanged)
+    private Func<DownloadVideoSelection?> BuildVideoDownloadReview(StackPanel review, DownloadVideoInfo info, Action<string> labelChanged, ClipDraft draft)
     {
-        review.Children.Add(Text(ClipTimestamp(info.Duration), 11, true));
         var choices = new List<string>();
         if (info.Qualities.Count > 0) choices.Add("Video");
         if (info.HasAudio) { choices.Add("MP3"); choices.Add("Original audio"); }
         if (choices.Count == 0) throw new InvalidDataException("No compatible output is available.");
 
-        var format = Select(review, "Save as", choices, choices[0]);
+        Action rangeChanged = () => { };
+        var format = DownloadSegments(review, "Save as", choices, draft.Format, value =>
+        {
+            draft.Format = value;
+            rangeChanged();
+        });
         var qualityHost = new StackPanel();
         review.Children.Add(qualityHost);
-        var quality = DownloadQuality(qualityHost, info.Qualities);
-        var trim = Check(review, "Trim", false);
+        var quality = DownloadQuality(qualityHost, info.Qualities, draft);
+        var trimRow = new StackPanel();
+        var trim = Check(trimRow, "Trim", draft.Trim);
+        var length = Text("", 11, true);
+        length.VerticalAlignment = VerticalAlignment.Center;
+        length.HorizontalAlignment = HorizontalAlignment.Right;
+        length.Margin = new Thickness(0);
+        review.Children.Add(new Grid { Children = { trimRow, length } });
         var timeline = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0) };
         review.Children.Add(timeline);
-        Action rangeChanged = () => { };
-        var readTimes = BuildDownloadTimeline(timeline, info.Duration, () => rangeChanged());
+        var readTimes = BuildDownloadTimeline(timeline, info.Duration, draft, length, () => rangeChanged());
         var cutHost = new StackPanel();
         timeline.Children.Add(cutHost);
-        var exactCut = DownloadCutSwitch(cutHost, () => rangeChanged());
+        var cutMode = DownloadSegments(cutHost, "", ["Fast cut", "Exact cut"], draft.Exact ? "Exact cut" : "Fast cut", value =>
+        {
+            draft.Exact = value == "Exact cut";
+            rangeChanged();
+        });
         var note = Text("", 11, true);
         review.Children.Add(note);
 
-        format.SelectionChanged += (_, _) => CheckLabel();
-        trim.Click += (_, _) => CheckLabel();
+        trim.Click += (_, _) =>
+        {
+            draft.Trim = trim.IsChecked == true;
+            CheckLabel();
+            if (draft.Trim) timeline.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (timeline.IsVisible) timeline.BringIntoView();
+            }));
+        };
         rangeChanged = CheckLabel;
         CheckLabel();
         return ReadSelection;
 
         void CheckLabel()
         {
-            var chosen = format.SelectedItem as string;
+            var chosen = format();
             var isVideo = chosen == "Video";
             var isClip = trim.IsChecked == true;
-            var exact = exactCut();
+            var exact = cutMode() == "Exact cut";
             qualityHost.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
+            length.Visibility = isClip ? Visibility.Visible : Visibility.Collapsed;
             timeline.Visibility = isClip ? Visibility.Visible : Visibility.Collapsed;
             cutHost.Visibility = isVideo && isClip ? Visibility.Visible : Visibility.Collapsed;
             note.Text = chosen switch
@@ -808,11 +1031,11 @@ public partial class MainWindow
                 ShowError("Choose a From time before To, within the video duration.");
                 return null;
             }
-            var mode = format.SelectedItem switch
+            var mode = format() switch
             {
                 "MP3" => DownloadVideoMode.Mp3,
                 "Original audio" => DownloadVideoMode.OriginalAudio,
-                _ when trimmed && exactCut() => DownloadVideoMode.Exact,
+                _ when trimmed && cutMode() == "Exact cut" => DownloadVideoMode.Exact,
                 _ => DownloadVideoMode.Fast
             };
             var qualityId = mode is DownloadVideoMode.Fast or DownloadVideoMode.Exact ? quality() : "best";
@@ -820,9 +1043,9 @@ public partial class MainWindow
         }
     }
 
-    private Func<(TimeSpan From, TimeSpan To)?> BuildDownloadTimeline(StackPanel host, TimeSpan duration, Action changed)
+    private Func<(TimeSpan From, TimeSpan To)?> BuildDownloadTimeline(StackPanel host, TimeSpan duration, ClipDraft draft, TextBlock length, Action changed)
     {
-        const double thumbSize = 15;
+        const double thumbSize = 23;
         // Whole-second ticks, with the final tick mapping to the actual media endpoint.
         var total = Math.Ceiling(duration.TotalSeconds);
         const double gap = 1;
@@ -830,11 +1053,26 @@ public partial class MainWindow
         var end = total;
         var updating = false;
 
-        var canvas = new Canvas { Height = 26, ClipToBounds = true, FlowDirection = FlowDirection.LeftToRight };
-        var track = new Border { Height = 3, Background = (Brush)FindResource("Line"), CornerRadius = new CornerRadius(2) };
-        var selection = new Border { Height = 3, Background = (Brush)FindResource("Muted"), CornerRadius = new CornerRadius(2) };
+        // The grips sit just outside the trimmed region so both stay reachable even
+        // for a one-second selection on a long video.
+        var canvas = new Canvas
+        {
+            Height = 40, ClipToBounds = true, FlowDirection = FlowDirection.LeftToRight,
+            Background = Brushes.Transparent, Cursor = Cursors.Hand
+        };
+        var track = new Border { Height = 20, Background = (Brush)FindResource("ControlSurface"), CornerRadius = new CornerRadius(6) };
+        var selection = new Border
+        {
+            Height = 20, Background = (Brush)FindResource("HoverSurface"), Cursor = Cursors.SizeAll,
+            BorderBrush = (Brush)FindResource("Muted"), BorderThickness = new Thickness(0, 1, 0, 1)
+        };
         canvas.Children.Add(track);
         canvas.Children.Add(selection);
+        var marks = new UniformGrid { Columns = 21, Height = 20, IsHitTestVisible = false };
+        for (int i = 0; i < 21; i++)
+            marks.Children.Add(new Border { Width = 1, Height = i % 5 == 0 ? 10 : 5, Opacity = i % 5 == 0 ? .65 : .32,
+                Background = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center });
+        canvas.Children.Add(marks);
         var lower = Handle("From");
         var upper = Handle("To");
         canvas.Children.Add(lower);
@@ -846,60 +1084,89 @@ public partial class MainWindow
         var right = new StackPanel { Margin = new Thickness(4, 0, 0, 0) };
         timestampInputs.Children.Add(left);
         timestampInputs.Children.Add(right);
-        var from = Input(left, "From", ClipTimestamp(TimeSpan.Zero));
-        var to = Input(right, "To", ClipTimestamp(TimeSpan.FromSeconds(total)));
+        var from = Input(left, "From", draft.From ?? ClipTimestamp(TimeSpan.Zero));
+        var to = Input(right, "To", draft.To ?? ClipTimestamp(TimeSpan.FromSeconds(total)));
         from.MaxLength = to.MaxLength = 22;
-        from.Margin = to.Margin = new Thickness(0, 0, 0, 4);
+        from.Margin = to.Margin = new Thickness(0, 0, 0, 8);
         host.Children.Add(timestampInputs);
-        var length = Text("", 11, true);
-        host.Children.Add(length);
 
-        lower.DragDelta += (_, e) => Drag(true, e.HorizontalChange);
-        upper.DragDelta += (_, e) => Drag(false, e.HorizontalChange);
+
+        double anchor = 0, originalStart = 0, originalEnd = 0;
+        double UsableWidth() => Math.Max(1, canvas.ActualWidth - 2 * thumbSize);
+        void Anchor()
+        {
+            anchor = Mouse.GetPosition(canvas).X;
+            originalStart = start;
+            originalEnd = end;
+        }
+        double Delta() => Math.Round((Mouse.GetPosition(canvas).X - anchor) * total / UsableWidth());
+        lower.DragStarted += (_, _) => Anchor();
+        upper.DragStarted += (_, _) => Anchor();
+        lower.DragDelta += (_, _) => Move(true, originalStart + Delta());
+        upper.DragDelta += (_, _) => Move(false, originalEnd + Delta());
+        selection.MouseLeftButtonDown += (_, e) =>
+        {
+            Anchor();
+            selection.CaptureMouse();
+            e.Handled = true;
+        };
+        selection.MouseMove += (_, e) =>
+        {
+            if (!selection.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed) return;
+            var delta = Math.Clamp(Delta(), -originalStart, total - originalEnd);
+            start = originalStart + delta;
+            end = originalEnd + delta;
+            ApplyRange();
+        };
+        selection.MouseLeftButtonUp += (_, e) =>
+        {
+            if (!selection.IsMouseCaptured) return;
+            selection.ReleaseMouseCapture();
+            e.Handled = true;
+        };
+        canvas.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource != canvas && e.OriginalSource != track) return;
+            var second = (e.GetPosition(canvas).X - thumbSize) * total / UsableWidth();
+            var first = Math.Abs(second - start) <= Math.Abs(second - end);
+            (first ? lower : upper).Focus();
+            Move(first, second);
+            e.Handled = true;
+        };
         lower.PreviewKeyDown += (_, e) => Nudge(true, e);
         upper.PreviewKeyDown += (_, e) => Nudge(false, e);
         canvas.SizeChanged += (_, _) => Render();
         from.TextChanged += (_, _) => Edit();
         to.TextChanged += (_, _) => Edit();
+        if (Read() is { } saved) { start = saved.From.TotalSeconds; end = saved.To == duration ? total : saved.To.TotalSeconds; }
         Render();
         return Read;
 
         Thumb Handle(string name)
         {
-            var handleBrush = (Brush)FindResource("Muted");
-            var outline = (Brush)FindResource("Surface");
-            var appearance = new FrameworkElementFactory(typeof(Border));
-            appearance.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-            appearance.SetValue(Border.BorderBrushProperty, outline);
-            appearance.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            appearance.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-            var thumb = new Thumb
-            {
-                Width = thumbSize, Height = thumbSize, Focusable = true, IsTabStop = true,
-                Background = handleBrush, Cursor = Cursors.SizeWE,
-                Template = new ControlTemplate(typeof(Thumb)) { VisualTree = appearance }
-            };
-            thumb.GotKeyboardFocus += (_, _) => thumb.Background = (Brush)FindResource("Accent");
-            thumb.LostKeyboardFocus += (_, _) => thumb.Background = handleBrush;
+            var thumb = new Thumb { Style = (Style)FindResource("ClipHandle"), IsTabStop = true };
             AutomationProperties.SetName(thumb, name + " clip handle");
             return thumb;
         }
 
         void Render()
         {
-            var width = Math.Max(0, canvas.ActualWidth - thumbSize);
-            var x = total > 0 ? width * start / total : 0;
-            var y = total > 0 ? width * end / total : 0;
-            track.Width = width;
-            selection.Width = Math.Max(0, y - x);
+            var width = UsableWidth();
+            var x = width * start / total;
+            var y = width * end / total;
+            track.Width = width + thumbSize;
+            marks.Width = width;
+            selection.Width = y - x + thumbSize;
             Canvas.SetLeft(track, thumbSize / 2);
-            Canvas.SetTop(track, 12);
+            Canvas.SetLeft(marks, thumbSize);
             Canvas.SetLeft(selection, x + thumbSize / 2);
-            Canvas.SetTop(selection, 12);
+            Canvas.SetTop(track, 10);
+            Canvas.SetTop(marks, 10);
+            Canvas.SetTop(selection, 10);
             Canvas.SetLeft(lower, x);
-            Canvas.SetTop(lower, 6);
-            Canvas.SetLeft(upper, y);
-            Canvas.SetTop(upper, 6);
+            Canvas.SetTop(lower, 2);
+            Canvas.SetLeft(upper, y + thumbSize);
+            Canvas.SetTop(upper, 2);
             AutomationProperties.SetHelpText(lower, "From " + ClipTimestamp(TimeSpan.FromSeconds(start)) + ". Use the arrow keys to adjust.");
             AutomationProperties.SetHelpText(upper, "To " + ClipTimestamp(TimeSpan.FromSeconds(end)) + ". Use the arrow keys to adjust.");
             length.Text = Read() is { } range ? "Selected " + ClipTimestamp(range.To - range.From) : "Choose a valid time range.";
@@ -916,7 +1183,9 @@ public partial class MainWindow
 
         void Edit()
         {
-            if (updating) return;
+            if (updating || clearingEditors) return;
+            draft.From = from.Text;
+            draft.To = to.Text;
             if (Read() is { } range) { start = range.From.TotalSeconds; end = range.To == duration ? total : range.To.TotalSeconds; }
             Render();
             changed();
@@ -926,19 +1195,17 @@ public partial class MainWindow
         {
             if (first) start = Math.Clamp(Math.Round(seconds), 0, Math.Max(0, end - gap));
             else end = Math.Clamp(Math.Round(seconds), Math.Min(total, start + gap), total);
+            ApplyRange();
+        }
+
+        void ApplyRange()
+        {
             updating = true;
-            from.Text = ClipTimestamp(TimeSpan.FromSeconds(start));
-            to.Text = ClipTimestamp(TimeSpan.FromSeconds(end));
+            draft.From = from.Text = ClipTimestamp(TimeSpan.FromSeconds(start));
+            draft.To = to.Text = ClipTimestamp(TimeSpan.FromSeconds(end));
             updating = false;
             Render();
             changed();
-        }
-
-        void Drag(bool first, double pixels)
-        {
-            var width = canvas.ActualWidth - thumbSize;
-            if (width <= 0) return;
-            Move(first, (first ? start : end) + pixels * total / width);
         }
 
         void Nudge(bool first, KeyEventArgs args)
