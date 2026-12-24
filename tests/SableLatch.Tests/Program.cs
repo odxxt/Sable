@@ -114,7 +114,8 @@ using (var legacyVault = new VaultStore(TestDir("legacy-vault"), device))
     Directory.CreateDirectory(legacyVault.DirectoryPath);
     var salt = Crypto.Random(16);
     var dataKey = Crypto.Random();
-    var legacyKey = Crypto.Derive(password, salt);
+    const string legacyPassword = "password1234";
+    var legacyKey = Crypto.Derive(legacyPassword, salt);
     var recoveryKey = Crypto.ParseRecoveryKey(Crypto.NewRecoveryKey());
     var id = Guid.NewGuid();
     try
@@ -128,11 +129,20 @@ using (var legacyVault = new VaultStore(TestDir("legacy-vault"), device))
         };
         var originalBytes = Codec.Encode(original);
         File.WriteAllBytes(legacyVault.FilePath, originalBytes);
-        legacyVault.Unlock(password);
-        legacyVault.VerifyPassword(password);
+        legacyVault.Unlock(legacyPassword);
+        legacyVault.VerifyPassword(legacyPassword);
+        Check(legacyVault.IsUnlocked, "Existing 12-character passwords still unlock and verify");
         Check(legacyVault.Document!.Items.Single().ContentType == "sable.secret" && legacyVault.Document.Items.Single().Field("text") == "legacy-record-canary",
             "A legacy text entry keeps its original private value during migration");
         Check(File.ReadAllBytes(legacyVault.FilePath).SequenceEqual(originalBytes), "Opening an original vault does not rewrite it");
+        legacyVault.RotateRecoveryKey(legacyPassword);
+        legacyVault.Lock();
+        legacyVault.Unlock(legacyPassword);
+        Check(!legacyVault.UsesLegacyPasswordProfile && legacyVault.Document!.Items.Single().Field("text") == "legacy-record-canary",
+            "Recovery rotation upgrades the legacy profile while retaining the existing shorter password");
+        legacyVault.Lock();
+        File.WriteAllBytes(legacyVault.FilePath, originalBytes);
+        legacyVault.Unlock(legacyPassword);
         legacyVault.ChangePassword(newPassword);
         var upgraded = Codec.Decode<VaultEnvelope>(File.ReadAllBytes(legacyVault.FilePath));
         Check(upgraded.Format == "SableLatch/2" && !upgraded.PasswordSalt.SequenceEqual(salt),
@@ -229,7 +239,8 @@ Reject(() => vault.UnlockWithPin("629017", disposedTicket), "Disposed session ca
 Reject(() => vault.CreateQuickUnlockSession(), "Locked vault cannot mint new PIN sessions");
 vault.Unlock(password);
 Check(vault.Document!.QuickUnlock is not null, "Existing PIN enrollment survives a full-password restart");
-vault.Mutate(d => d.QuickUnlock = PinConfiguration.Create("6290"));
+var legacyPinSalt = Crypto.Random(16);
+vault.Mutate(d => d.QuickUnlock = new PinConfiguration { Salt = legacyPinSalt, Verifier = Crypto.Derive("6290", legacyPinSalt) });
 using var shortTicket = vault.CreateQuickUnlockSession()!; vault.Lock(); vault.UnlockWithPin("6290", shortTicket);
 Check(vault.IsUnlocked && shortTicket.AttemptsRemaining == 5, "Four-digit PIN unlocks with a fresh five-attempt budget");
 vault.Lock();
@@ -303,7 +314,7 @@ Check(transferred.Items.Single().ContentVersion == 7 && transferred.Items.Single
 Check(Encoding.UTF8.GetString(transferred.Attachments[blob]).Contains("canary"), "Export includes authenticated attachments");
 Check(!Encoding.UTF8.GetString(Codec.Encode(transferred)).Contains("quickUnlock") && !Encoding.UTF8.GetString(Codec.Encode(transferred)).Contains("privateKey"), "Transfers omit PIN and backup credentials");
 using var importedStore = new VaultStore(TestDir("imported"), otherDevice); var importedRecovery = importedStore.Create(newPassword);
-importedStore.Mutate(d => { d.Items.Add(new() { Label = "Keep existing" }); d.QuickUnlock = PinConfiguration.Create("4851"); d.Settings.CompletedSetupSteps.Add("trash"); });
+importedStore.Mutate(d => { d.Items.Add(new() { Label = "Keep existing" }); d.QuickUnlock = PinConfiguration.Create("485193"); d.Settings.CompletedSetupSteps.Add("trash"); });
 var originalPinId = importedStore.Document!.QuickUnlock!.Id;
 Transfers.Import(importedStore, transferred);
 Check(importedStore.Document!.Items.Count == transferred.Items.Count + 1 && importedStore.Document.Items.Any(i => i.Label == "Keep existing"), "Import adds entries without overwriting existing content");

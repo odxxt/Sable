@@ -13,7 +13,7 @@ public partial class MainWindow
     {
         var stack = Form("Encrypted export", "", "settings", parent: ShowTransfers);
         var current = Password(stack, "Current vault password");
-        var password = Password(stack, "Export password · at least 12 characters");
+        var password = Password(stack, "Export password · at least 15 characters");
         password.ToolTip = "A copied export can be guessed offline. Use an independent generated password or eight randomly selected words.";
         var confirm = Password(stack, "Confirm export password");
         stack.Children.Add(Text("Includes entries, encrypted Trash, folders and attachments. Keep the export password safe.", 11, true));

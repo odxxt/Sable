@@ -48,8 +48,9 @@ internal static class HardeningChecks
 
             action.RunAsAdministrator = true;
             var elevated = Encoding.Unicode.GetString(Convert.FromBase64String(PowerShellBroker.Prepare(action, "Sable-0123").ArgumentList[^1]));
-            check(elevated.Contains("$env:PSModulePath = $env:PSModulePath + ';' + $modulePath", StringComparison.Ordinal),
-                "Administrator scripts search Windows modules before the user's folder");
+            check(elevated.Contains("[System.IO.Path]::Combine($PSHOME, 'Modules')", StringComparison.Ordinal) &&
+                !elevated.Contains("= $modulePath", StringComparison.Ordinal) && !elevated.Contains("+ $modulePath", StringComparison.Ordinal),
+                "Administrator scripts keep only Windows module discovery");
         }
         finally
         {

@@ -17,9 +17,11 @@ public sealed class PinConfiguration
     public static void RequireNewPin(string pin)
     {
         RequirePin(pin);
-        var step = pin[1] - pin[0];
-        if (step is >= -1 and <= 1 && pin.Zip(pin.Skip(1)).All(p => p.Second - p.First == step))
-            throw new ArgumentException("Avoid repeated or sequential digits, such as 0000 or 1234.");
+        if (pin.Length < 6) throw new ArgumentException("Use 6–12 digits for a new PIN.");
+        if ("012345678901234567890".Contains(pin, StringComparison.Ordinal) ||
+            "987654321098765432109".Contains(pin, StringComparison.Ordinal) ||
+            Enumerable.Range(1, pin.Length / 2).Any(n => pin.AsSpan(n).SequenceEqual(pin.AsSpan(0, pin.Length - n))))
+            throw new ArgumentException("Avoid repeated or sequential digits, such as 121212 or 123456.");
     }
     public static PinConfiguration Create(string pin)
     {

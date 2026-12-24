@@ -174,15 +174,21 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
     }
     // Replaces the vault data key as well as the recovery key. Rewrapping the old data key would
     // let an old vault copy and its recovery key open every later version of the vault.
-    public string RotateRecoveryKey(string password)
+    public string RotateRecoveryKey(string password, string? newPassword = null)
     {
+        if (newPassword is not null)
+        {
+            Crypto.RequirePassword(newPassword);
+            if (password == newPassword) throw new ArgumentException("Choose a different app password.");
+        }
         VerifyPassword(password);
-        var text = Crypto.NewRecoveryKey(); var recoveryKey = Crypto.ParseRecoveryKey(text);
+        var text = Crypto.NewRecoveryKey();
         using var fresh = new KeyLease(Crypto.Random());
         SessionKey? owner = new(VaultId, fresh.Bytes, device);
         var written = new Dictionary<Guid, Guid>();
         try
         {
+            using var recoveryKey = new KeyLease(Crypto.ParseRecoveryKey(text));
             var next = Document!.EditableCopy();
             // New IDs leave the saved vault and its attachments usable until the commit below.
             foreach (var id in next.Items.SelectMany(i => i.Attachments).Distinct())
@@ -193,8 +199,8 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
             }
             foreach (var item in next.Items) item.Attachments = item.Attachments.Select(id => written[id]).ToList();
             var candidate = Codec.Clone(envelope!);
-            candidate.RecoveryGate = Crypto.Seal(recoveryKey, fresh.Bytes, Context("recovery"));
-            SetPasswordGate(candidate, password, owner);
+            candidate.RecoveryGate = Crypto.Seal(recoveryKey.Bytes, fresh.Bytes, Context("recovery"));
+            SetPasswordGate(candidate, newPassword ?? password, owner);
             Commit(next, candidate, owner);
             owner = null;
         }
@@ -203,7 +209,7 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
             foreach (var id in written.Values) TryDelete(AttachmentPath(id));
             throw;
         }
-        finally { owner?.Dispose(); CryptographicOperations.ZeroMemory(recoveryKey); }
+        finally { owner?.Dispose(); }
         foreach (var id in written.Keys) TryDelete(AttachmentPath(id));
         return text;
     }
@@ -238,9 +244,10 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
             Directory.CreateDirectory(directory);
             if (fileHash is not null && (!Exists || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(File.ReadAllBytes(FilePath)), fileHash))) throw new IOException("The vault changed outside this app. Lock and reopen before saving.");
             if (fileHash is null && Exists) throw new IOException("Refusing to overwrite an existing vault.");
+            var nextHash = SHA256.HashData(encrypted);
             AtomicWrite(FilePath, encrypted);
             if (Document?.QuickUnlock is { } previousPin) CryptographicOperations.ZeroMemory(previousPin.Verifier);
-            fileHash = SHA256.HashData(encrypted); envelope = candidate; Document = stored;
+            fileHash = nextHash; envelope = candidate; Document = stored;
             if (replacement is not null) { session!.Dispose(); session = replacement; }
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }

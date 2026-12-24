@@ -43,13 +43,24 @@ public partial class MainWindow
             Check(vault.IsUnlocked && screen == "list", "The same PIN reopens the re-encrypted vault");
             ShowChangePassword(); await Render("03-change-password");
             Field("Current app password").Password = password;
-            Field("New password · at least 12 characters").Password = "password1234"; Field("Confirm new password").Password = "password1234"; await Submit();
+            Field("New password · at least 15 characters").Password = "password1234"; Field("Confirm new password").Password = "password1234"; await Submit();
             await Render("04-weak-password");
             ForceLock("Locked"); quickUnlock?.Dispose(); quickUnlock = null;
             vault.Unlock(password); Check(vault.IsUnlocked, "A predictable new password is refused and the current one still works");
             vault.Lock();
             var refused = false; try { vault.Recover(oldRecovery, password); } catch (System.Security.Cryptography.CryptographicException) { refused = true; }
             Check(refused, "The replaced recovery key no longer opens the vault");
+            vault.Unlock(password); session.Unlock();
+            ShowChangePassword(); UpdateLayout();
+            const string next = "New-fictional-security-phrase";
+            Field("Current app password").Password = password;
+            Field("New password · at least 15 characters").Password = next;
+            Field("Confirm new password").Password = next;
+            LogicalDescendants(Body).OfType<CheckBox>().Single(c => c.Content is TextBlock t && t.Text == "Also replace the recovery key").IsChecked = true;
+            await Submit();
+            Check(screen == "recovery-key", "Combined password and recovery change opens the new key screen");
+            vault.Lock(); vault.Unlock(next);
+            Check(vault.Document!.Items.Single().Field("text") == "fictional-value", "New password opens the combined rotation");
             File.WriteAllText(Path.Combine(output, "complete.txt"), "Completed " + checks.Count + " security checks");
         }
         catch (Exception ex) { File.WriteAllText(Path.Combine(output, "preview-error.txt"), ex.ToString()); }

@@ -81,16 +81,40 @@ internal static class KeyRotationTests
         check(vault.Document!.Items[0].Field("text") == "rotation-value", "The new recovery key opens the rotated vault");
         CryptographicOperations.ZeroMemory(stolenKey); CryptographicOperations.ZeroMemory(stolenRecovery);
 
-        foreach (var weak in new[] { "aaaaaaaaaaaa", "abababababab", "abcabcabcabc", "123456789012", "password1234", "Welcome2026!", "qwertyuiop12", "Administrator1", "PasswordPassword" })
+        const string previous = "Another-synthetic-rotation-phrase", revised = "Second-synthetic-rotation-phrase";
+        var snapshot = File.ReadAllBytes(vault.FilePath);
+        reject(() => vault.RotateRecoveryKey(previous, "short"), "Invalid new password cannot trigger combined rotation");
+        reject(() => vault.RotateRecoveryKey(previous, previous), "Combined rotation requires a different password");
+        reject(() => vault.RotateRecoveryKey("invalid-current-phrase", revised), "Combined rotation requires the correct current password");
+        check(snapshot.SequenceEqual(File.ReadAllBytes(vault.FilePath)), "Rejected combined rotation leaves the file alone");
+        var combined = vault.RotateRecoveryKey(previous, revised);
+        vault.Lock();
+        reject(() => vault.Unlock(previous), "Combined rotation retires the previous password");
+        reject(() => vault.Recover(newRecovery, revised), "Combined rotation retires the previous recovery key");
+        vault.Unlock(revised);
+        check(vault.ReadAttachment(vault.Document!.Items[0].Attachments.Single()).SequenceEqual(image), "Combined rotation keeps the shared attachment");
+        vault.Lock();
+        vault.Recover(combined, "Third-synthetic-rotation-phrase");
+        check(vault.Document!.Items[1].Field("text") == "second-value", "Combined rotation issues a working recovery key");
+
+        foreach (var weak in new[] { "aaaaaaaaaaaaaaaa", "abababababababab", "abcabcabcabcabc", "123456789012345", "password1234", "Welcome2026!", "qwertyuiop12", "Administrator123", "PasswordPassword", "abcdefghijklmno", "password123456789", "🙂🙂🙂🙂🙂🙂🙂🙂", "rT#1@f5pzWT$9z" })
             reject(() => Crypto.RequirePassword(weak), "Predictable new password rejected: " + weak);
-        foreach (var fine in new[] { "correct horse battery staple", "tR7#vq2LmZ9x", "my password is a marmalade kite", "пароль из восьми случайных слов" })
+        foreach (var fine in new[] { "cedar marsh orbit stove", "tR7#vq2LmZ9xA9!", "my password is a marmalade kite", "пароль из восьми случайных слов" })
         {
             Crypto.RequirePassword(fine); check(true, "Reasonable passphrase accepted: " + fine);
         }
-        foreach (var weak in new[] { "0000", "1234", "987654" }) reject(() => PinConfiguration.Create(weak), "Predictable new PIN rejected: " + weak);
+        foreach (var weak in new[] { "0000", "000000", "1234", "987654", "81943", "121212", "234567", "789012", "123123" }) reject(() => PinConfiguration.Create(weak), "Short or predictable new PIN rejected: " + weak);
         PinConfiguration.RequirePin("1234"); check(true, "An existing sequential PIN still opens its session");
 
         var app = Path.Combine(Path.GetTempPath(), "Sable");
+        var outside = directory("external-keys"); Directory.CreateDirectory(outside);
+        var keyFile = Path.Combine(outside, "key.txt");
+        reject(() => PortableData.SaveRecoveryKey(keyFile + ".cmd", "fixture", app), "Refuse non-text recovery exports");
+        reject(() => PortableData.SaveRecoveryKey(keyFile, "fixture", outside), "Refuse recovery export into a protected folder");
+        reject(() => PortableData.SaveRecoveryKey(keyFile, "fixture", Path.GetPathRoot(outside)!), "Protect the entire configured backup drive");
+        PortableData.SaveRecoveryKey(keyFile, "fixture-one", app);
+        reject(() => PortableData.SaveRecoveryKey(keyFile, "fixture-two", app), "A new recovery file cannot overwrite an older one");
+        check(File.ReadAllText(keyFile).Contains("fixture-one"), "An existing recovery file remains intact");
         check(PortableData.IsInside(Path.Combine(app, "Sable-data", "key.txt"), app) && PortableData.IsInside(Path.Combine(app, "x", "..", "key.txt"), "", app + Path.DirectorySeparatorChar) &&
             !PortableData.IsInside(app + "-keys" + Path.DirectorySeparatorChar + "key.txt", app) && !PortableData.IsInside(Path.Combine(app, "..", "key.txt"), app),
             "Recovery-key location check covers nested, relative and similarly named folders");

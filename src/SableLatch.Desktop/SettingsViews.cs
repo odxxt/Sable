@@ -68,13 +68,26 @@ public partial class MainWindow
     }
     private void ShowChangePassword()
     {
-        var stack = Form("Change password.", "This updates normal access. Your recovery key remains the same. If someone may have copied your vault, replace the recovery key too.", "settings", parent: ShowSecuritySettings);
-        var current = Password(stack, "Current app password"); var next = Password(stack, "New password · at least 12 characters"); var confirm = Password(stack, "Confirm new password");
+        var stack = Form("Change password.", "If a vault copy or key may be exposed, replace the recovery key too. Older backups still need their original key.", "settings", parent: ShowSecuritySettings);
+        var current = Password(stack, "Current app password"); var next = Password(stack, "New password · at least 15 characters"); var confirm = Password(stack, "Confirm new password");
+        var rotate = Check(stack, "Also replace the recovery key", false);
+        rotate.ToolTip = "Re-encrypts all entries and attachments. Save the new recovery key on the next screen.";
         SettingsSave(stack, AsyncButton("Change password", async () =>
         {
             if (next.Password != confirm.Password) { RejectInput(confirm, "Passwords do not match."); return; }
             var a = current.Password; var b = next.Password;
-            await RunVault(() => Task.Run(() => { vault.VerifyPassword(a); vault.ChangePassword(b); }), () => { Audit(AuditEvent.PasswordChanged); RefreshQuickUnlock(); ShowSettings(); SetStatus("Password changed"); });
+            var replace = rotate.IsChecked == true;
+            string? replacement = null;
+            await RunVault(() => Task.Run(() =>
+            {
+                if (replace) replacement = vault.RotateRecoveryKey(a, b);
+                else { vault.VerifyPassword(a); vault.ChangePassword(b); }
+            }), () =>
+            {
+                Audit(AuditEvent.PasswordChanged);
+                if (replacement is not null) ShowReplacementRecoveryKey(replacement);
+                else { RefreshQuickUnlock(); ShowSettings(); SetStatus("Password changed"); }
+            });
         }));
     }
     private void ShowRotateRecovery()
@@ -84,8 +97,14 @@ public partial class MainWindow
         SettingsSave(stack, AsyncButton("Generate replacement", async () =>
         {
             var value = password.Password; string? replacement = null;
-            await RunVault(() => Task.Run(() => { replacement = vault.RotateRecoveryKey(value); }), () => { Audit(AuditEvent.RecoveryChanged); RefreshQuickUnlock(); ShowRecoveryKey(replacement!, () => { ShowSettings(); return Task.CompletedTask; }, true); });
+            await RunVault(() => Task.Run(() => { replacement = vault.RotateRecoveryKey(value); }), () => ShowReplacementRecoveryKey(replacement!));
         }));
+    }
+    private void ShowReplacementRecoveryKey(string replacement)
+    {
+        ShowRecoveryKey(replacement, () => { ShowSettings(); return Task.CompletedTask; }, true);
+        Audit(AuditEvent.RecoveryChanged);
+        RefreshQuickUnlock();
     }
     private void ShowClipboardSettings()
     {
@@ -124,7 +143,7 @@ public partial class MainWindow
         var directory = FolderInput(stack, "Backup folder", s.BackupDirectory);
         var hours = Input(stack, "Minimum interval · hours (1–720)", s.BackupHours.ToString());
         var keep = Input(stack, "Keep latest backups (1–100)", s.BackupKeep.ToString());
-        var password = Password(stack, vault.Document.Backup is null ? "Set backup password · at least 12 characters" : "New backup password · leave blank to keep current");
+        var password = Password(stack, vault.Document.Backup is null ? "Set backup password · at least 15 characters" : "New backup password · leave blank to keep current");
         var confirm = Password(stack, "Confirm backup password if changing");
         password.ToolTip = "Use a unique, randomly generated passphrase. Keep it separate from the recovery key.";
         if (vault.Document.Backup is { Format: not "SableBackup/3" })

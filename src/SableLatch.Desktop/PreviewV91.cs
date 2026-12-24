@@ -14,10 +14,10 @@ public partial class MainWindow
         var output = Path.Combine(App.DataDirectory, "renders"); Directory.CreateDirectory(output);
         var results = new List<string>();
         void Check(bool value, string name) { if (!value) throw new InvalidOperationException(name); results.Add("PASS: " + name); File.WriteAllLines(Path.Combine(output, "checks.txt"), results); }
-        Button Btn(string label) => Descendants<Button>(Body).Single(b => b.Content as string == label);
+        Button Btn(string label) { UpdateLayout(); return Descendants<Button>(Body).Single(b => b.Content as string == label || AutomationProperties.GetName(b) == label); }
         TextBox InputNamed(string label) => Descendants<TextBox>(Body).Single(b => AutomationProperties.GetName(b) == label);
         ComboBox Choice(string label) => Descendants<ComboBox>(Body).Single(b => AutomationProperties.GetName(b) == label);
-        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, button));
+        void Click(Button button) { button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, button)); UpdateLayout(); }
         async Task Render(string name, FrameworkElement? target = null, int wait = 240)
         {
             await Task.Delay(wait); UpdateLayout(); target ??= this;
@@ -47,10 +47,10 @@ public partial class MainWindow
             Check(Descendants<TextBlock>(Body).Any(t => t.Text == "Sable is ready") && !Descendants<TextBlock>(Body).Any(t => t.Text == "Welcome to Sable"), "Ready screen introduces secrets and shortcuts with the new scene");
             ShowEditor(); UpdateLayout();
             Check(!Descendants<RadioButton>(Body).Any(), "Editor has no nested Secret/Value/Login/More tabs");
-            var template = Descendants<Button>(Body).Single(b => AutomationProperties.GetName(b) == "Choose entry template");
-            InputNamed("Label").Text = "Saved API token";
+            Click(Btn("Secret or login"));
+            InputNamed("Name").Text = "Saved API token";
             Descendants<MaskedSecretBox>(Body).Single().Password = "fictional-token-only";
-            Click(Btn("Description · optional")); InputNamed("Shown in the entry tooltip").Text = "Development account · rotate monthly";
+            Click(Btn("Color & description")); InputNamed("Shown in the entry tooltip").Text = "Development account · rotate monthly";
             Click(pageSubmit!); UpdateLayout();
             var item = vault.Document!.Items.Single();
             Check(item.ClickBehavior == "copy" && item.Description.Length > 0, "Secret saves description and explicit copy behavior");
@@ -68,7 +68,7 @@ public partial class MainWindow
             Check(activeContextMenu?.IsOpen == true && armedDelete is null && activeContextMenu.Items.OfType<MenuItem>().Any(m => m.Header is TextBlock { Text: "Confirm delete" }), "Keyboard deletion uses the same in-menu confirmation");
             CloseContextMenu();
             ShowEditor(selectedType: "sable.shortcut"); UpdateLayout();
-            InputNamed("Label").Text = "Health check";
+            InputNamed("Name").Text = "Health check";
             Check(!Choice("Action").Items.Cast<string>().Any(s => s is "Ping" or "Test port" or "DNS lookup"), "New actions omit hard-coded diagnostics");
             Choice("Action").SelectedItem = "PowerShell"; UpdateLayout();
             InputNamed("Action target or script").Text = "Write-Output $name";
@@ -92,19 +92,18 @@ public partial class MainWindow
             Check(((PreviewClipboard)clipboard).LastText == "fictional-password" && pendingLogin is null && launchCount == beforeSecondClick, "Second login click copies the password without running twice");
             foreach (var archive in new[] { "putty.zip", "rdp.zip" }) modules.Install(ModulePackages.Read(ModuleTrust.Resource(archive), ModuleTrust.Verify));
             ReloadModules(); ShowEditor(); UpdateLayout();
-            var templates = Descendants<Button>(Body).Single(b => AutomationProperties.GetName(b) == "Choose entry template"); Click(templates);
-            Check(templates.ContextMenu.Items.OfType<MenuItem>().Any(m => m.Header as string == "SSH · PuTTY") && templates.ContextMenu.Items.OfType<MenuItem>().Any(m => m.Header as string == "Remote Desktop"), "Installed SSH and RDP appear directly in the single template picker");
-            await Render("09-template-picker", templates.ContextMenu); templates.ContextMenu.IsOpen = false;
-            InputNamed("Label").Text = "Name kept across templates";
-            var sshChoice = templates.ContextMenu.Items.OfType<MenuItem>().Single(m => m.Header as string == "SSH · PuTTY"); sshChoice.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); UpdateLayout();
-            Check(InputNamed("Name").Text == "Name kept across templates" && Btn("Connection options").IsVisible, "Switching to SSH keeps the name and exposes connection settings");
+            Click(Btn("Secret or login")); InputNamed("Name").Text = "Name kept across templates";
+            Click(Btn("Change starter")); Click(Btn("Connection"));
+            Check(Btn("SSH · PuTTY").IsVisible && Btn("Remote Desktop").IsVisible, "Installed SSH and RDP appear in Connection");
+            await Render("09-template-picker"); Click(Btn("SSH · PuTTY"));
+            Check(InputNamed("Name").Text == "Name kept across templates" && Btn("More options").IsVisible, "Switching to SSH keeps the name and exposes connection settings");
             var rdpProvider = content.All.OfType<DeclarativeProvider>().Single(p => p.Package.Manifest.Handler == "rdp");
             ShowEditor(selectedType: rdpProvider.Descriptor.Id); UpdateLayout(); InputNamed("Name").Text = "Lab server"; InputNamed("Host").Text = "server.example.test"; InputNamed("Username").Text = "fixture";
-            Descendants<PasswordBox>(Body).Single().Password = "fictional-rdp-secret"; Choice("When I click the entry").SelectedItem = "Copy"; Click(pageSubmit!); UpdateLayout();
+            Descendants<PasswordBox>(Body).Single().Password = "fictional-rdp-secret"; Choice("When I click the entry").SelectedItem = "Copy password"; Click(pageSubmit!); UpdateLayout();
             var rdpRow = entryList!.Items.Cast<RowModel>().Single(r => r.Item.Label == "Lab server");
             RowClick(entryList, new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent, new Button { Tag = "copy", DataContext = rdpRow })); await Task.Delay(260);
             Check(((PreviewClipboard)clipboard).LastText == "fictional-rdp-secret" && screen == "list", "RDP Copy behavior copies its password without launching a session");
-            ShowEditor(rdpRow.Item); UpdateLayout(); Check(Choice("When I click the entry").SelectedItem as string == "Copy" && !Descendants<RadioButton>(Body).Any(), "RDP uses one common behavior control without duplicate launch modes");
+            ShowEditor(rdpRow.Item); UpdateLayout(); Check(Choice("When I click the entry").SelectedItem as string == "Copy password" && !Descendants<RadioButton>(Body).Any(), "RDP uses one common behavior control without duplicate launch modes");
             ShowEditor(item); UpdateLayout();
             Check(Choice("When I click the entry").SelectedItem as string == "Copy", "Editing preserves click behavior");
             ShowList();

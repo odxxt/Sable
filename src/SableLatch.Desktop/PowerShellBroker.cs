@@ -21,7 +21,7 @@ internal static class PowerShellBroker
             $reader = [System.IO.StreamReader]::new($pipe, [System.Text.Encoding]::UTF8)
             $line = $reader.ReadLine()
             $packet = ConvertFrom-Json -InputObject $line
-            $env:PSModulePath = MODULE_PATH
+            RESTORE_MODULE_PATH
             $reader.Dispose(); $pipe.Dispose(); $line = $null; $modulePath = $null
             $name = [string]$packet.values.name
             $value1 = [string]$packet.values.value1; $value2 = [string]$packet.values.value2
@@ -45,10 +45,8 @@ internal static class PowerShellBroker
           }
         }
         """;
-        // Command names autoload from the first matching module folder, and the user's own folder comes
-        // first. The loader sees only Windows modules. An elevated script searches them first, so an
-        // unelevated program cannot shadow a Windows command there and inherit administrator rights.
-        loader = loader.Replace("MODULE_PATH", action.RunAsAdministrator ? "$env:PSModulePath + ';' + $modulePath" : "$modulePath", StringComparison.Ordinal);
+        // Only restore user module discovery for actions running without elevation.
+        loader = loader.Replace("RESTORE_MODULE_PATH", action.RunAsAdministrator ? "" : "$env:PSModulePath = $modulePath", StringComparison.Ordinal);
         if (!pipeName.StartsWith("Sable-", StringComparison.Ordinal) || pipeName.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) throw new ArgumentException("Invalid pipe name.");
         var start = new ProcessStartInfo(EntryActions.SystemFile(@"WindowsPowerShell\v1.0\powershell.exe"))
         {
