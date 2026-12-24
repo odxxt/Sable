@@ -4,9 +4,9 @@ Sable keeps secrets, logins, shortcuts and server connections close at hand in a
 
 [**Download Sable for Windows x64**](https://github.com/odxxt/Sable/releases/latest) · [Install and update](docs/INSTALL.md) · [User guide](docs/USER-GUIDE.md) · [Documentation](docs/README.md)
 
-## Security review build
+## Signed Windows packages from 9.9.2
 
-The installed 9.9.1 updater trusts GitHub for both the ZIP and its checksum. This development branch requires an independent release signature. Until the owner enrolls the release public key, this branch blocks update installation and release packaging. See [release trust](docs/RELEASE-TRUST.md) before installing or upgrading.
+**First install or upgrading from 9.9.1 and earlier?** [Verify the download first](docs/INSTALL.md#first-install). Older updaters only check GitHub's checksum. Starting in 9.9.2, a trusted Sable installer verifies the publisher's signature before installing an update. Windows users need no TPM, private key, administrator rights or separate .NET installation. Windows may still show an unknown publisher because this is a package signature, separate from Authenticode.
 
 **If a vault copy might have been exposed**, use a trusted build with the new rotation feature. Choose **Settings → Security & locking → Change app password → Also replace the recovery key**. Save the new key separately and change any exposed account credentials. Keep older keys for older backups.
 
@@ -51,7 +51,7 @@ For a manual upgrade, quit Sable first and copy your full data folder beside the
 | [AES-256-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final) | Authenticated encryption for vaults, attachments and encrypted transfers |
 | [Argon2id](https://www.rfc-editor.org/rfc/rfc9106) | Password key derivation with a random salt |
 | [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) | Establishes a fresh AES key per backup for new configurations since 9.8.1. Set a new backup password to upgrade legacy [RSA-OAEP](https://www.rfc-editor.org/rfc/rfc8017) configurations. |
-| [ECDSA P-256](https://csrc.nist.gov/pubs/fips/186-5/final) | Verifies official module and catalog signatures |
+| [ECDSA P-256](https://csrc.nist.gov/pubs/fips/186-5/final) | Verifies releases and checksum lists with a dedicated public key. Modules and catalogs use a separate key. |
 | [HMAC-SHA256](https://www.rfc-editor.org/rfc/rfc2104) | Protects session PIN unlock alongside a process-only secret |
 | [SHA-256](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | Checksums and fingerprints |
 | [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) | Protects local access with the Windows user context |

@@ -1,6 +1,10 @@
 # Verification
 
-## Security review branch
+## 9.9.2 Windows distribution
+
+The final local installer rehearsal upgraded an isolated 9.9.1 copy to a 9.9.2 test package. **54 checks passed in Windows PowerShell 5.1 and 54 in PowerShell 7**. Disposable signers covered partial signature cleanup, manifest integrity, altered installer and source bytes, unauthenticated downgrades, rollback and preservation of synthetic vaults. Separate software verification succeeded with the enrolled release public key. The Windows workflow repeats the upgrade on clean runners and verifies the published distribution against the tagged installer.
+
+## Pre-release security review
 
 The original hardening patch below was rechecked before further edits. The final Windows x64 runs used SDK 10.0.405, synthetic credentials and separate disposable data directories.
 

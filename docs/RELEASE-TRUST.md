@@ -1,31 +1,30 @@
 # Release signing and verification
 
-**Review branch only.** The checked-in release public key is intentionally empty. This blocks new installs and updates through this helper, and blocks release packaging. A normal developer build and offline tests still work. The signed catalog uses its own key. No production release has been signed by this change.
+Sable 9.9.2 uses a dedicated ECDSA P-256 publisher key. Only the signer needs its private key. The Windows installer uses the Microsoft Software Key Storage Provider with a public key embedded in the script. Clients do not need a TPM or a certificate installation. The SHA-256 fingerprint of the 72-byte CNG public blob is `DEAB016892492C9B0752A47555C2273A2E9BFA7910146E54D110C9C54463F852`. Confirm this or the exact installer hash through a separately authenticated channel before relying on it.
 
 ## What users can verify
 
-A previously trusted installer checks a separate publisher signature before downloading the Windows ZIP. It checks the digest and extracts using the same read-only handle. The About page discovers candidates from GitHub metadata. The local installer makes the final trust decision before the app exits. An installed copy skips equal or older builds.
+A previously trusted installer checks a publisher signature before downloading the Windows ZIP. It checks the digest and extracts using the same read-only handle. The About page discovers candidates from GitHub metadata. The local installer makes the final trust decision before the app exits. An installed copy skips equal or older builds.
 
-The signature authenticates the stable Windows package, including its embedded installer. It does not cover the source ZIP, authenticate GitHub notifications, prevent withheld updates or protect a compromised local machine. The first install still needs an independently authenticated installer. An older updater such as 9.9.1 cannot establish that trust. Executing a freshly downloaded script gives that script control before any signature check.
+A second signature authenticates the checksum list for the portable package, publisher source ZIP and standalone installer. GitHub's automatically generated source archives are outside the signed set. Signatures cannot authenticate notifications, prevent withheld updates or protect a compromised local machine. Earlier updaters including 9.9.1 cannot establish trust in the first signed build. Follow [first-install verification](INSTALL.md#first-install). Windows Authenticode signing is separate and remains pending.
 
-## Before a public release
+## Release procedure
 
-1. On an isolated signing host, provision a dedicated ECDSA P-256 release key under an approved Windows CNG provider. Document custody, access approval and recovery. Use a supported hardware provider when available. Keep private key material outside this repository, build machines, AI tools and GitHub. The signing examples assume an authorized operator has opened the key as an `ECDsaCng` object named `$signingKey`.
-2. Run `& .\tools\Sign-Release.ps1 -SigningKey $signingKey -ShowPublicKey` on that host. Independently check the public key and commit only the public Base64 value in `$releasePublicKey` in `install.ps1`. The value is a 72-byte CNG ECC public blob. Review the change against the enrolled offline public key.
-3. Increase the application version and file version. Build a clean, reviewed commit using `./build.ps1 -Portable`. Verify the runtime versions and package audit. Run the Windows UI and installer tests with synthetic data. Arrange Authenticode signing of the executable and installer before distribution. The trusted release script and packaged script must have identical bytes. The packager currently enforces equality with the checkout, so integrate the signed script into this check before packaging.
-4. Run `./tools/Pack-Release.ps1` and transfer the exact, reviewed Windows ZIP to the signing host. Independently verify the build provenance, version, contents and digest before authorizing a signature. Keep the source archive and checksums separate from the Windows signature.
-5. On the signing host, sign once. On a separate verification host, use the matching release installer from a trusted channel. Replace the illustrative version and paths below with the actual values.
+1. Maintain the current non-exportable signer separately from the module key. Limit access to its Windows profile and host. Any process authorized to use a signing key can request signatures. Never supply private keys to GitHub, CI or reviewers. Do not silently provision a new key if the existing one is unavailable.
+2. Confirm the enrolled public key using `& .\tools\Sign-Release.ps1 -SigningKey $signingKey -ShowPublicKey` and an independent enrollment record. The examples assume an authorized operator has opened the signing handle as an `ECDsaCng` object.
+3. Increase the file and application versions, set the minimum acceptable release, update the installation guide, and run the Windows workflow. Build the reviewed merge commit in a clean checkout with a verified SDK, locked packages and `./build.ps1 -Portable`. Check both runtime versions, package advisories, UI and upgrade fixtures.
+4. Run `./tools/Pack-Release.ps1`. Check the exact ZIP contents, source commit, version, installer bytes and checksums before signing. Use an isolated signing station where possible. The 9.9.2 example assumes the working directory is the trusted source checkout.
+5. Sign both files, then verify with the pinned helper. Use Windows PowerShell 5.1 and PowerShell 7.
 
 ```powershell
-$zip = '.\Sable-v9.9.2-win-x64.zip'
+$zip = '.\artifacts\release\Sable-v9.9.2-win-x64.zip'
 $version = [version]'9.9.2.0'
-& .\tools\Sign-Release.ps1 -SigningKey $signingKey -Package $zip -Version $version
-# On the independent verifier, set $zip and $version again, then run
-& .\install.ps1 -SableAction verify -Package $zip -PackageVersion $version
+& .\tools\Sign-Release.ps1 -SigningKey $signingKey -Package $zip -Version $version -Bundle
+& .\install.ps1 -SableAction verify -Package $zip -PackageVersion $version -VerifyBundle
 ```
 
-6. The offline verifier reads the adjacent `.zip.sig` file, checks the signature and archive layout, matches the executable version and compares the bundled helper to the trusted script. It does not install or launch the app. For a downloaded script, ensure the bytes match the release exactly, including line endings.
-7. Prepare all assets in a draft. Use the stable tag `v9.9.2`, ZIP label `Sable build 0` and signature name `Sable-v9.9.2-win-x64.zip.sig` for the example. Recheck the uploaded bytes and label. Verify the first-install channel, test installation on a clean machine and obtain release approval before publishing.
+6. The offline verifier reads both adjacent signatures, checks the archive layout and executable version, and compares the bundled helper to the trusted script. It does not install or launch the app. Use the exact script bytes including CRLF line endings.
+7. Stage all six assets in a GitHub draft. Use the stable tag `v9.9.2` and Windows ZIP label `Sable build 0` for this version. Download each draft asset and check it against the originals, then repeat offline verification. Publish with immutable releases enabled. Verify the public downloads again. Corrections require a new version.
 
 ## Signature format
 
@@ -39,6 +38,8 @@ Sable-v9.9.2-win-x64.zip
 123456
 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
+
+The checksum signature uses the same encoding and key with a separate prefix. Sign the ASCII string `Sable/checksums/v1`, LF, the four-part version, LF, then the exact checksum list. Each line contains a lowercase SHA-256, two spaces, the filename and LF. Order is Windows ZIP, publisher source ZIP, then install.ps1.
 
 ## Key loss or compromise
 

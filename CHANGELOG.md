@@ -1,11 +1,10 @@
 # Changelog
 
-## Unreleased
+## 9.9.2
 
 - Allow one-step app password and recovery-key replacement. Keep older keys for older backups. Save recovery keys to new text files only.
 - Require 15 characters for new passwords and 6–12 digits for new PINs. Keep existing unlock credentials usable.
-- Require a dedicated release signature before installing updates. Release packaging and new downloads through this installer are blocked pending offline key enrollment. See [release trust](docs/RELEASE-TRUST.md).
-
+- Require a dedicated publisher signature for Windows updates. Sign the checksum list covering the Windows package, release source ZIP and standalone installer. Clients can verify without a TPM. See [first-install verification](docs/INSTALL.md#first-install).
 - Replacing the recovery key now re-encrypts the vault and attachments with a new data key. Previously an old vault copy and its recovery key could still open later versions. The file format is unchanged.
 - Stop administrator PowerShell actions and the network module from loading Windows command names out of the user's module folder.
 - Refuse predictable new passwords and PINs. Existing ones keep working. Security settings shows when a vault still uses the older password profile.

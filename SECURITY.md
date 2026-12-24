@@ -2,7 +2,7 @@
 
 ## Standalone distribution and updates
 
-The [PowerShell installer](install.ps1) runs with the invoking user's rights. This branch requires a separately signed Windows release and blocks installation until the owner enrolls a dedicated public key. A trusted installer checks the stable channel, filename, version, byte count and SHA-256 digest under that key. Release discovery still depends on GitHub. Version 9.9.1 uses GitHub checksums only. First-install authentication and Windows Authenticode signing remain release blockers. See [release trust and operator checks](docs/RELEASE-TRUST.md).
+The [PowerShell installer](install.ps1) runs with the invoking user's rights. From 9.9.2 onward it authenticates the stable channel, filename, version, byte count and SHA-256 digest with a dedicated public key. Verification uses the Windows software provider and requires no TPM. A separate signed checksum list also covers the release source ZIP and installer. Release discovery still depends on GitHub. Version 9.9.1 uses GitHub checksums only. Establish trust independently for first installs and migrations. Windows Authenticode signing remains pending. See [release trust and operator checks](docs/RELEASE-TRUST.md).
 
 The updater stages files outside the application folder and accepts application binaries, fixed presets, notices and update commands. It replaces matching program files and attempts rollback on failure. It never reads vault contents or credentials. Keep a separate tested backup for storage failure or interrupted writes.
 
