@@ -439,6 +439,7 @@ moduleConsent.Remember(moduleDigest);
 Check(moduleConsent.Contains(moduleDigest), "Don't ask again stores device-protected module consent");
 Check(!new ModuleApprovals(moduleConsentDirectory, otherDevice).Contains(moduleDigest), "Moving module approval to another device requires review again");
 moduleConsent.Clear(); Check(!moduleConsent.Contains(moduleDigest), "Reset module permissions revokes remembered approval");
+await DownloadChecks.Run(TestDir("downloads"), device, Check);
 RunGroups();
 
 void RunGroups()

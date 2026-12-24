@@ -4,6 +4,10 @@ Sable keeps secrets, logins, shortcuts and server connections close at hand in a
 
 [**Download Sable for Windows x64**](https://github.com/odxxt/Sable/releases/latest) · [Install and update](docs/INSTALL.md) · [User guide](docs/USER-GUIDE.md) · [Documentation](docs/README.md)
 
+## Sable Downloads in 9.9.3
+
+Open **Settings → Plugins & modules → Sable Downloads**. Choose **Enable without downloading tools** for direct files or **Install tools and enable** for video support. If you used the preview, look under **Installed**. [Downloads guide](docs/DOWNLOADS.md)
+
 ## Signed Windows packages from 9.9.2
 
 **First install or upgrading from 9.9.1 and earlier?** [Verify the download first](docs/INSTALL.md#first-install). Older updaters only check GitHub's checksum. Starting in 9.9.2, a trusted Sable installer verifies the publisher's signature before installing an update. Windows users need no TPM, private key, administrator rights or separate .NET installation. Windows may still show an unknown publisher because this is a package signature, separate from Authenticode.

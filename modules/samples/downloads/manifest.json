@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "sable.downloads",
+  "version": "1.0.0",
+  "name": "Sable Downloads",
+  "author": "Sable",
+  "description": "Queue resumable files and save clips or audio using the Sable Downloads panel.",
+  "icon": "note",
+  "handler": "downloads",
+  "category": "extras",
+  "fields": [],
+  "actions": []
+}

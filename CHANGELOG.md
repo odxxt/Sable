@@ -1,5 +1,12 @@
 # Changelog
 
+## 9.9.3
+
+- Include optional Sable Downloads in the signed Windows app. Find it under Plugins & modules, including when the remote catalog is offline.
+- Keep the earlier Downloads preview’s saved entries and queue. Direct downloads can be enabled without fetching video tools.
+- Reject replacement Downloads ZIPs. Check video tool hashes and hold read handles during processing. Keep completed files outside the vault.
+- Preserve the 9.9.2 installer and release verification key. The Windows ZIP displays its filename on GitHub.
+
 ## 9.9.2
 
 - Allow one-step app password and recovery-key replacement. Keep older keys for older backups. Save recovery keys to new text files only.

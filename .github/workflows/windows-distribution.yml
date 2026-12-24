@@ -1,7 +1,7 @@
 name: Windows distribution
 on:
   push:
-    branches: [security/verified-hardening]
+    branches: [security/verified-hardening, release/downloads-9.9.3]
   workflow_dispatch:
   release:
     types: [published]
@@ -41,8 +41,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Publish failed' }
           & ./tools/Pack-Release.ps1
           $old = Join-Path $env:RUNNER_TEMP 'previous.zip'
-          curl.exe -fsSL --retry 3 https://github.com/odxxt/Sable/releases/download/v9.9.1/Sable-v9.9.1-win-x64.zip -o $old
-          if ($LASTEXITCODE -or (Get-FileHash $old).Hash -ne '13BA659342398F372697A1C562D4B1FAB1798DCF720DBF2B6AF665C1DC307DD5') { throw 'Invalid prior package' }
+          curl.exe -fsSL --retry 3 https://github.com/odxxt/Sable/releases/download/v9.9.2/Sable-v9.9.2-win-x64.zip -o $old
+          if ($LASTEXITCODE -or (Get-FileHash $old).Hash -ne '1BE584DCECC18FBAA38D0BEA89183580CA20B7B9931DCBE15E8113BE0D645114') { throw 'Invalid prior package' }
           $package = (Get-Item ./artifacts/release/*-win-x64.zip).FullName
           foreach ($shell in 'powershell','pwsh') {
             & $shell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File ./tests/Installer.Tests.ps1 -Package $package -Previous $old

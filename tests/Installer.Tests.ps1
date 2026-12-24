@@ -176,7 +176,7 @@ try {
     $testSignature = $originalSignature
     $asset.label = 'Sable build 1'
     Assert-Rejection { & $installer -InstallDir $target } 'Invalid release signature'
-    $asset.label = 'Sable build 0'
+    $asset.label = $null # GitHub shows the real filename when build zero has no label.
     $oldHash = $env:SABLE_UPDATE_HASH
     $oldVersion = $env:SABLE_UPDATE_VERSION
     try {

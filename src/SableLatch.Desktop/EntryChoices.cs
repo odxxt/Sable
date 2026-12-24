@@ -53,7 +53,8 @@ public partial class MainWindow
         }
         if (available.Any(p => p is ShortcutProvider)) stack.Children.Add(StarterRow("Shortcut", "Open an app or file, or run a command", "shortcut", () => ShowEditor(selectedType: "sable.shortcut")));
         if (available.OfType<DeclarativeProvider>().Any(p => p.Package.Manifest.EffectiveCategory == "connection")) stack.Children.Add(StarterRow("Connection", "Connect with a saved sign-in", "connection", ShowConnectionStarters));
-        if (available.OfType<DeclarativeProvider>().Any(p => p.Package.Manifest.EffectiveCategory == "extras")) stack.Children.Add(StarterRow("Extras", "Tools from installed modules", "\uE713", ShowExtraStarters));
+        if (available.OfType<DeclarativeProvider>().Any(p => p.Package.Manifest.EffectiveCategory == "extras"))
+            stack.Children.Add(StarterRow("Extras", "Tools from installed modules", "\uE713", ShowExtraStarters));
         var rows = stack.Children.OfType<Button>().ToList();
         if (rows.Count == 4) foreach (var row in rows) { row.Height = 56; row.Padding = new Thickness(14, 8, 14, 8); }
         if (stack.Children.OfType<Button>().Any()) FocusStarter(stack);
@@ -77,7 +78,7 @@ public partial class MainWindow
         stack.Children.Add(Text("Choose a tool", 12, true));
         foreach (var provider in AvailableStarters.OfType<DeclarativeProvider>().Where(p => p.Package.Manifest.EffectiveCategory == "extras"))
             stack.Children.Add(StarterRow(TemplateName(provider), provider.Package.Manifest.Description,
-                provider.Package.Manifest.Icon is "network" or "keyboard" ? provider.Package.Manifest.Icon : provider.Descriptor.Symbol,
+                provider.Package.Manifest.Handler == "downloads" ? "\uE896" : provider.Package.Manifest.Icon is "network" or "keyboard" ? provider.Package.Manifest.Icon : provider.Descriptor.Symbol,
                 () => ShowEditor(selectedType: provider.Descriptor.Id)));
         FocusStarter(stack);
     }

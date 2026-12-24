@@ -1,5 +1,11 @@
 # Security design and verification limits
 
+## Optional Downloads module
+
+Sable 9.9.3 includes the module descriptor in the signed host. No external ZIP can claim its ID or handler. Each vault opts in separately. New launchers open the panel without reading the clipboard unless you select a clipboard action. Existing choices are preserved.
+
+The queue uses Windows account protection. Downloaded files, partial files and tool workspaces are outside vault encryption. An active transfer can finish while locked. Optional video tools are third-party executables running as the current Windows user. Sable checks their pinned hashes, but they are not sandboxed. A local process inspector may see submitted links. See [Downloads](docs/DOWNLOADS.md) for details.
+
 ## Standalone distribution and updates
 
 The [PowerShell installer](install.ps1) runs with the invoking user's rights. From 9.9.2 onward it authenticates the stable channel, filename, version, byte count and SHA-256 digest with a dedicated public key. Verification uses the Windows software provider and requires no TPM. A separate signed checksum list also covers the release source ZIP and installer. Release discovery still depends on GitHub. Version 9.9.1 uses GitHub checksums only. Establish trust independently for first installs and migrations. Windows Authenticode signing remains pending. See [release trust and operator checks](docs/RELEASE-TRUST.md).

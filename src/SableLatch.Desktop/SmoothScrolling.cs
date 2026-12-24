@@ -9,6 +9,9 @@ internal sealed class SmoothScrolling : Animatable
     private static readonly DependencyProperty ProgressProperty = DependencyProperty.Register("Progress", typeof(double), typeof(SmoothScrolling), new PropertyMetadata(0d, ProgressChanged));
     private ScrollViewer? viewer;
     private bool active;
+    private bool shortMotion;
+    internal static void UseShortWheelMotion(ScrollViewer scroll) =>
+        scroll.SetValue(StateProperty, new SmoothScrolling { viewer = scroll, shortMotion = true });
     internal static bool IsAnimating(ScrollViewer scroll) => scroll.GetValue(StateProperty) is SmoothScrolling { active: true };
     private double start, target;
     protected override Freezable CreateInstanceCore() => new SmoothScrolling();
@@ -44,10 +47,17 @@ internal sealed class SmoothScrolling : Animatable
         var distance = lines < 0 ? scroll.ViewportHeight * .85 : lines * 16d;
         var origin = state.active && Math.Sign(state.target - scroll.VerticalOffset) == -Math.Sign(delta) ? state.target : scroll.VerticalOffset;
         var destination = Math.Clamp(origin - delta / 120d * distance, 0, scroll.ScrollableHeight);
+        if (state.shortMotion)
+        {
+            // During a burst of wheel events, bound queued movement to the visible panel.
+            var limit = Math.Max(distance, scroll.ViewportHeight * .75);
+            destination = Math.Clamp(destination, scroll.VerticalOffset - limit, scroll.VerticalOffset + limit);
+            if (state.active && Math.Abs(destination - state.target) < .1) return;
+        }
         state.Cancel();
         if (!SystemParameters.ClientAreaAnimation) { scroll.ScrollToVerticalOffset(destination); return; }
         state.start = scroll.VerticalOffset; state.target = destination; state.active = true;
-        var animation = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop };
+        var animation = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(state.shortMotion ? 95 : 160)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.HoldEnd };
         animation.Completed += (_, _) => { if (state.active) { scroll.ScrollToVerticalOffset(state.target); state.Cancel(); } };
         state.BeginAnimation(ProgressProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }

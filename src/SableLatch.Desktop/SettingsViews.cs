@@ -2,15 +2,25 @@ namespace SableLatch.Desktop;
 
 public partial class MainWindow
 {
+    private bool returnToDownloads;
+    private void LeaveSettings()
+    {
+        if (returnToDownloads && DownloadsEnabled) ShowDownloads(); else ShowList();
+    }
     private void OpenSettings(object sender, RoutedEventArgs e)
     {
         if (busy || !vault.IsUnlocked) return;
-        NavigateSettings(() => { if (screen is "settings" or "about" or "audit" or "pin-setup") ShowList(); else ShowSettings(); });
+        NavigateSettings(() =>
+        {
+            if (screen is "settings" or "about" or "audit" or "pin-setup") { LeaveSettings(); return; }
+            returnToDownloads = screen is "downloads" or "download-settings";
+            ShowSettings();
+        });
     }
     private void ShowSettings()
     {
         if (!vault.IsUnlocked) { SetStatus("Unlock to change settings"); return; }
-        var stack = Form("Settings", "", "settings", parent: ShowList);
+        var stack = Form("Settings", "", "settings", parent: LeaveSettings);
         AddSetupProgress(stack);
         stack.Children.Add(Text("EVERYDAY", 10, true));
         stack.Children.Add(Button("Security & locking  ›", ShowSecuritySettings));

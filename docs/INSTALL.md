@@ -4,21 +4,21 @@
 
 **Windows 10 and 11, x64.** Use Windows PowerShell 5.1 or PowerShell 7. The app includes the .NET Desktop runtime. Signature verification uses Windows software, so the publisher's hardware and private key are never needed on your PC.
 
-**For 9.9.2 and for migration from earlier versions**, download the [six publisher assets](https://github.com/odxxt/Sable/releases/tag/v9.9.2) into a new folder. Use the named Sable source ZIP instead of GitHub's automatic source archives. Open PowerShell there. Before running any script, compare the installer hash with a value received independently from the publisher or your administrator.
+**For 9.9.3 and for migration from earlier versions**, download the [six publisher assets](https://github.com/odxxt/Sable/releases/tag/v9.9.3) into a new folder. Use the named Sable source ZIP instead of GitHub's automatic source archives. Open PowerShell there. Before running any script, compare the installer hash with a value received independently from the publisher or your administrator.
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\install.ps1
 ```
 
-The 9.9.2 installer SHA-256 is `15F54DE2328F2C3B11C61C3AE5C6AE6F2B92C2DCC1EDB6C0082F305AC17B7866`. A value read from the same download account is a cross-check only. Stop if it differs or if you cannot establish trust. Never run a web response directly. If your device policy blocks unsigned scripts, use an administrator-approved verification channel. This release does not have Windows Authenticode signing.
+The 9.9.3 installer SHA-256 is `15F54DE2328F2C3B11C61C3AE5C6AE6F2B92C2DCC1EDB6C0082F305AC17B7866`. A value read from the same download account is a cross-check only. Stop if it differs or if you cannot establish trust. Never run a web response directly. If your device policy blocks unsigned scripts, use an administrator-approved verification channel. This release does not have Windows Authenticode signing.
 
 With the authenticated script, verify all six files offline. The verifier checks the package, its signature, the bundled installer and application version, the source ZIP and the signed checksum list. It does not start the app.
 
 ```powershell
-& .\install.ps1 -SableAction verify -Package .\Sable-v9.9.2-win-x64.zip -PackageVersion 9.9.2.0 -VerifyBundle
+& .\install.ps1 -SableAction verify -Package .\Sable-v9.9.3-win-x64.zip -PackageVersion 9.9.3.0 -VerifyBundle
 ```
 
-After a successful check you can extract the complete verified Windows ZIP. To verify only the Windows ZIP, keep its adjacent `.zip.sig` file and the matching trusted script, and omit `-VerifyBundle`. A fresh installation can also use the verified helper to download the latest signed version. See [release verification](https://github.com/odxxt/Sable/blob/v9.9.2/docs/RELEASE-TRUST.md).
+After a successful check you can extract the complete verified Windows ZIP. To verify only the Windows ZIP, keep its adjacent `.zip.sig` file and the matching trusted script, and omit `-VerifyBundle`. A fresh installation can also use the verified helper to download the latest signed version. See [release verification](https://github.com/odxxt/Sable/blob/v9.9.3/docs/RELEASE-TRUST.md).
 
 After establishing that trust, open PowerShell as your regular Windows user in the folder containing the verified helper.
 
@@ -41,7 +41,7 @@ For 9.9.1 and earlier, follow the first-install verification above, then use the
 2. If Sable finds a new version, choose **Update to v… and restart**. About shows the transfer and verification stages. Stay on that page until Sable restarts.
 3. Unlock with your full password. Check that Sable is opening your intended vault.
 
-When the public version changes, the updater renames your existing dedicated app folder in the same parent directory. For example, `D:\Tools\Sable v9.9.1` can become `D:\Tools\Sable v9.9.2`. The move keeps both portable data directories, their contents and unrelated files in that app folder. When both portable data folders exist, Sable uses `SableLatch-data` before `Sable-data`. In-app updates keep the active data path, rebasing it if it sits inside the folder being moved.
+When the public version changes, the updater renames your existing dedicated app folder in the same parent directory. For example, `D:\Tools\Sable v9.9.2` can become `D:\Tools\Sable v9.9.3`. The move keeps both portable data directories, their contents and unrelated files in that app folder. When both portable data folders exist, Sable uses `SableLatch-data` before `Sable-data`. In-app updates keep the active data path, rebasing it if it sits inside the folder being moved.
 
 The updater retargets shortcuts for this copy on your Windows Desktop, Start menu and Startup folder, and the matching Sable Windows startup entry. Taskbar pins, custom launchers and other references may need a manual update.
 If a vault backup rule points to an absolute path inside the old app folder, update its destination in Settings after the move.
@@ -62,7 +62,7 @@ $installer = (Resolve-Path -LiteralPath .\install.ps1).Path
 Once you have a verified build with a release key, you can use the bundled updater from its parent directory. Substitute your installed folder name. The 9.9.1 helper predates signature enforcement.
 
 ```powershell
-& '.\Sable v9.9.2\Sable.cmd' update
+& '.\Sable v9.9.3\Sable.cmd' update
 ```
 
 ### Earlier portable copies and custom locations
@@ -76,7 +76,7 @@ If a shortcut starts Sable with a custom `--data-dir`, use About Sable to preser
 To make a new installation at an explicit path, choose an empty folder or a path that does not exist.
 
 ```powershell
-& $installer -InstallDir "$env:LOCALAPPDATA\Sable v9.9.2"
+& $installer -InstallDir "$env:LOCALAPPDATA\Sable v9.9.3"
 ```
 
 Use `-NoLaunch` to skip Explorer and app launch.
