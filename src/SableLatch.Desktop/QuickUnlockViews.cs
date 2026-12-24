@@ -107,7 +107,7 @@ public partial class MainWindow
         SettingsSave(stack, AsyncButton("Save PIN", async () =>
         {
             var chosen = pin.Password; var full = password?.Password;
-            try { PinConfiguration.RequirePin(chosen); }
+            try { PinConfiguration.RequireNewPin(chosen); }
             catch (ArgumentException ex) { RejectInput(pin, ex.Message); return; }
             if (chosen != confirm.Password) { RejectInput(confirm, "PINs do not match."); return; }
             await RunVault(() => Task.Run(() =>

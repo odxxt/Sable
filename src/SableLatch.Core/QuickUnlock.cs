@@ -13,9 +13,17 @@ public sealed class PinConfiguration
         if (pin.Length is < 4 or > 12 || pin.Any(c => c is < '0' or > '9'))
             throw new ArgumentException("Use 4–12 digits for your PIN.");
     }
-    public static PinConfiguration Create(string pin)
+    // For choosing a PIN. Opening accepts any PIN that was valid when it was saved.
+    public static void RequireNewPin(string pin)
     {
         RequirePin(pin);
+        var step = pin[1] - pin[0];
+        if (step is >= -1 and <= 1 && pin.Zip(pin.Skip(1)).All(p => p.Second - p.First == step))
+            throw new ArgumentException("Avoid repeated or sequential digits, such as 0000 or 1234.");
+    }
+    public static PinConfiguration Create(string pin)
+    {
+        RequireNewPin(pin);
         var salt = Crypto.Random(16);
         return new() { Salt = salt, Verifier = Crypto.Derive(pin, salt) };
     }

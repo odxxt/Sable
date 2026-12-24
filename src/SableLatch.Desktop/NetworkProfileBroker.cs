@@ -22,6 +22,8 @@ internal static class NetworkProfileBroker
     // use IPv4 commands, so DNS-only profiles never change addressing or IPv6.
     private const string ApplyScript = """
         $ErrorActionPreference = 'Stop'
+        # Runs as administrator: never autoload a command from the user's module folder.
+        $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
         $profile = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PAYLOAD__')) | ConvertFrom-Json
         $netsh = [IO.Path]::Combine([Environment]::SystemDirectory, 'netsh.exe')
         function AdapterIndex {

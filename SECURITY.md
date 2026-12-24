@@ -53,9 +53,17 @@ Sable preserves existing payload, attachment, recovery, and Windows binding iden
 - Associated data includes the cryptographic context, vault identifier, and purpose. Each attachment has its own nonce/tag and associated data that includes its attachment ID.
 - The password wrapping key encrypts the data key. The entire password gate is then protected by **current-user DPAPI**, with app-specific entropy incorporating the Windows MachineGuid. Neither a password hash usable as a decryption bypass nor a plaintext data key is written to disk.
 - A separate random 256-bit recovery key encrypts the same data key. The displayed SL1 representation contains eight groups of hexadecimal key material and an eight-character SHA-256 checksum. The checksum detects transcription errors; it adds no secret entropy.
-- The recovery key is shown only at generation. A user who authenticates normally can replace the current recovery gate. Password and recovery-key changes rewrap the same data key. They cannot revoke that key if it was already exposed, including through an older vault copy and its recovery key. After a suspected data-key compromise, move to a fresh vault and rotate the affected account credentials.
+- The recovery key is shown only at generation. A user who authenticates normally can replace the current recovery gate. Replacing the recovery key generates a new data key and re-encrypts the index, every entry and every attachment. An older vault copy and its recovery key cannot open vault versions saved afterwards. Changing only the password rewraps the current data key. After a suspected exposure, change the password, replace the recovery key and rotate the affected account credentials. Older copies and backups stay readable with their original credentials.
 
 DPAPI and MachineGuid provide practical Windows-user/installation binding, **not TPM-backed non-exportable hardware binding**. Windows profile/OS clones, privileged recovery, or a compromised system are outside the copied-vault-file threat model. Someone possessing the recovery key and vault can deliberately recover it elsewhere.
+
+New passwords must be 12–1,024 characters and pass a check for repeats, sequences and common passwords. New PINs cannot be repeated or sequential digits. The checks catch obvious choices and do not measure strength. They never apply when opening existing data.
+
+## Process and PowerShell hardening
+
+- Sable asks Windows Error Reporting to leave heap contents out of its crash reports and disables legacy in-process extension points such as AppInit DLLs. Native imports resolve from System32 only. Malware running as the same user is still outside the boundary.
+- PowerShell loads commands from the first matching module folder, and the user's own folder comes first. The administrator network script now uses Windows modules only. The script loader does the same until it has read its packet. Administrator scripts then search Windows modules before the user's folder, so a planted module cannot replace a Windows command and inherit administrator rights. Other user-writable inputs to an elevated PowerShell process, including per-user environment variables, remain a risk.
+- Save key refuses the application, vault and configured backup folders.
 
 ## Backup encryption
 

@@ -28,6 +28,7 @@ public partial class MainWindow
     {
 #if DEBUG
         if (Environment.GetCommandLineArgs().Contains("--preview-polish")) { await PreviewPolish(); return; }
+        if (Environment.GetCommandLineArgs().Contains("--preview-security")) { await PreviewSecurity(); return; }
         if (Environment.GetCommandLineArgs().Contains("--preview-navigation")) { await PreviewNavigation(); return; }
         if (Environment.GetCommandLineArgs().Contains("--preview-network-typing")) { await PreviewNetworkTyping(); return; }
         if (Environment.GetCommandLineArgs().Contains("--preview-network-profile")) { await PreviewNetworkProfile(); return; }

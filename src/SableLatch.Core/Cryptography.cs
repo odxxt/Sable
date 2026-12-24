@@ -73,5 +73,29 @@ public static class Crypto
     public static void RequirePassword(string password)
     {
         if (password.Length is < 12 or > 1024) throw new ArgumentException("Use a password or passphrase with 12–1,024 characters.");
+        if (IsPredictable(password)) throw new ArgumentException("This password is easy to guess. Try eight random words, or avoid repeats, sequences and common passwords.");
+    }
+
+    private static readonly string[] CommonParts =
+        ["password", "passwort", "passphrase", "qwertyuiop", "qwerty", "azerty", "asdfghjkl", "asdfgh", "zxcvbnm", "letmein", "iloveyou", "welcome", "administrator", "admin", "changeme", "dragon", "monkey", "football", "sable"];
+
+    // Rejects only the obvious guesses. Passing this check does not measure strength.
+    // Applies when choosing a password; never when opening existing data.
+    private static bool IsPredictable(string password)
+    {
+        var text = password.ToLowerInvariant();
+        foreach (var part in CommonParts) text = text.Replace(part, "\0", StringComparison.Ordinal);
+        // Count characters that are neither a repeat nor the next step of a run such as 1234 or dcba.
+        var seen = new HashSet<char>(); var fresh = 0; var previous = '\0';
+        foreach (var c in text)
+        {
+            if (c != '\0' && !char.IsWhiteSpace(c))
+            {
+                if (previous == '\0' || Math.Abs(c - previous) > 1) fresh++;
+                seen.Add(c);
+            }
+            previous = c;
+        }
+        return fresh < 6 || seen.Count < 5;
     }
 }

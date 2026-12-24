@@ -21,6 +21,14 @@ if (args.FirstOrDefault() == "client")
     return;
 }
 if (args.FirstOrDefault() == "idle") { await Task.Delay(8000); return; }
+if (args.FirstOrDefault() == "hardened")
+{
+    ProcessHardening.Apply();
+    using var self = Process.GetCurrentProcess();
+    using var launched = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 3 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+    File.WriteAllText(args[1], $"{ProcessHardening.BlocksExtensionPoints(self.Handle)} {ProcessHardening.BlocksExtensionPoints(launched.Handle)} {ProcessHardening.CrashReportsOmitHeap()}");
+    launched.Kill(); return;
+}
 var root = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine(Path.GetTempPath(), "sable-module-tests-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
 try
@@ -88,6 +96,7 @@ using (var deadline = new CancellationTokenSource(100))
     try { await pipe.Deliver(expected, canary.ToArray(), deadline.Token); } catch (OperationCanceledException) { cancelled = true; }
     await Stop(expected); Check(cancelled, "Lock/timeout cancellation interrupts pending pipe connection");
 }
+await HardeningChecks.Run(Check, root, Start);
 var fixtures = Path.Combine(AppContext.BaseDirectory, "modules");
 var package = ModulePackages.Read(File.ReadAllBytes(Path.Combine(fixtures, "sablelatch.putty.zip")), ModuleTrust.Verify);
 await RdpChecks.Run(Check, message => { checks.Add("BLOCKED: " + message); Console.WriteLine(checks[^1]); });

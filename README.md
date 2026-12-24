@@ -66,7 +66,7 @@ Sable keeps individual entry values encrypted while you browse and asks for your
 
 ## Build and contribute
 
-With the latest stable .NET 10 SDK on Windows (10.0.404 or newer in the .NET 10 series), clone the repository and run:
+With the latest stable .NET 10 SDK on Windows (10.0.405 or newer in the .NET 10 series), clone the repository and run:
 
 ~~~powershell
 .\build.ps1 -Portable

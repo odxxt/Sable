@@ -13,6 +13,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ProcessHardening.Apply();
         // Legacy embedded session helpers are no longer a supported launch path.
         if (e.Args.FirstOrDefault() == "--rdp-session") { Shutdown(1); return; }
         // This small, mostly static popup does not need a resident Direct3D pipeline.

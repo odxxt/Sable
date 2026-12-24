@@ -27,6 +27,7 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
     public Guid VaultId => envelope?.VaultId ?? Guid.Empty;
     public bool Exists => File.Exists(FilePath);
     public bool IsUnlocked => session is not null && Document is not null;
+    public bool UsesLegacyPasswordProfile => envelope?.Format == VaultEnvelope.LegacyFormat;
     public event EventHandler? Changed;
     public event EventHandler? Locked;
     private string Context(string purpose) => $"SableLatch/1/{VaultId:D}/{purpose}";
@@ -43,7 +44,7 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
         {
             session = new(VaultId, fresh.Bytes, device);
             envelope.RecoveryGate = Crypto.Seal(recoveryKey, fresh.Bytes, Context("recovery"));
-            SetPasswordGate(envelope, password);
+            SetPasswordGate(envelope, password, session);
             var doc = new VaultDocument();
             Commit(doc);
             return recovery;
@@ -125,13 +126,13 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
         }
         finally { owner?.Dispose(); CryptographicOperations.ZeroMemory(bytes); }
     }
-    private void SetPasswordGate(VaultEnvelope target, string password)
+    private void SetPasswordGate(VaultEnvelope target, string password, SessionKey owner)
     {
         target.Format = VaultEnvelope.CurrentFormat;
         target.PasswordSalt = Crypto.Random(16);
         var key = Crypto.Derive(password, target.PasswordSalt, PasswordKdf.Current);
         byte[]? gate = null;
-        try { using var vaultKey = session!.Open(); gate = Codec.Encode(Crypto.Seal(key, vaultKey.Bytes, PasswordContext(target))); target.DeviceGate = device.Protect(gate); }
+        try { using var vaultKey = owner.Open(); gate = Codec.Encode(Crypto.Seal(key, vaultKey.Bytes, PasswordContext(target))); target.DeviceGate = device.Protect(gate); }
         finally { CryptographicOperations.ZeroMemory(key); if (gate is not null) CryptographicOperations.ZeroMemory(gate); }
     }
     private static string PasswordContext(VaultEnvelope target) => $"{target.Format}/{target.VaultId:D}/password";
@@ -168,43 +169,70 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
     {
         RequireUnlocked(); Crypto.RequirePassword(password);
         var candidate = Codec.Clone(envelope!);
-        SetPasswordGate(candidate, password);
+        SetPasswordGate(candidate, password, session!);
         Commit(Document!.EditableCopy(), candidate);
     }
-    public string RotateRecoveryKey()
+    // Replaces the vault data key as well as the recovery key. Rewrapping the old data key would
+    // let an old vault copy and its recovery key open every later version of the vault.
+    public string RotateRecoveryKey(string password)
     {
-        RequireUnlocked();
-        var text = Crypto.NewRecoveryKey(); var key = Crypto.ParseRecoveryKey(text);
+        VerifyPassword(password);
+        var text = Crypto.NewRecoveryKey(); var recoveryKey = Crypto.ParseRecoveryKey(text);
+        using var fresh = new KeyLease(Crypto.Random());
+        SessionKey? owner = new(VaultId, fresh.Bytes, device);
+        var written = new Dictionary<Guid, Guid>();
         try
         {
+            var next = Document!.EditableCopy();
+            // New IDs leave the saved vault and its attachments usable until the commit below.
+            foreach (var id in next.Items.SelectMany(i => i.Attachments).Distinct())
+            {
+                var plain = ReadAttachment(id);
+                try { written.Add(id, WriteAttachment(plain, fresh.Bytes)); }
+                finally { CryptographicOperations.ZeroMemory(plain); }
+            }
+            foreach (var item in next.Items) item.Attachments = item.Attachments.Select(id => written[id]).ToList();
             var candidate = Codec.Clone(envelope!);
-            using var vaultKey = session!.Open();
-            candidate.RecoveryGate = Crypto.Seal(key, vaultKey.Bytes, Context("recovery"));
-            Commit(Document!.EditableCopy(), candidate);
-            return text;
+            candidate.RecoveryGate = Crypto.Seal(recoveryKey, fresh.Bytes, Context("recovery"));
+            SetPasswordGate(candidate, password, owner);
+            Commit(next, candidate, owner);
+            owner = null;
         }
-        finally { CryptographicOperations.ZeroMemory(key); }
+        catch
+        {
+            foreach (var id in written.Values) TryDelete(AttachmentPath(id));
+            throw;
+        }
+        finally { owner?.Dispose(); CryptographicOperations.ZeroMemory(recoveryKey); }
+        foreach (var id in written.Keys) TryDelete(AttachmentPath(id));
+        return text;
+    }
+    private static void TryDelete(string path)
+    {
+        // A leftover blob stays encrypted; CleanOrphanAttachments retries it.
+        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
     public void Mutate(Action<VaultDocument> mutation)
     {
         RequireUnlocked(); var next = Document!.EditableCopy(); mutation(next); Commit(next);
         Changed?.Invoke(this, EventArgs.Empty);
     }
-    private void Commit(VaultDocument next, VaultEnvelope? candidate = null)
+    private void Commit(VaultDocument next, VaultEnvelope? candidate = null, SessionKey? replacement = null)
     {
         next.Validate(); ItemOperations.UpgradeTextEntries(next);
-        using var key = session!.Open();
+        var owner = replacement ?? session!;
+        using var key = owner.Open();
         var stored = next.CopyMetadata();
         stored.Revision++;
         stored.Version = 2;
-        stored.Items = next.Items.Select(item => item.StorageCopy(session, key.Bytes)).ToList();
+        stored.Items = next.Items.Select(item => item.StorageCopy(owner, key.Bytes)).ToList();
         var bytes = Codec.Encode(stored);
         try
         {
             candidate ??= Codec.Clone(envelope!);
             candidate.Data = Crypto.Seal(key.Bytes, bytes, Context("data"));
             stored.Version = 1;
-            foreach (var item in stored.Items) item.BindRecord(session);
+            foreach (var item in stored.Items) item.BindRecord(owner);
             var encrypted = Codec.Encode(candidate);
             if (encrypted.Length > 256 * 1024 * 1024) throw new InvalidDataException("This vault exceeds the current 256 MB metadata limit.");
             Directory.CreateDirectory(directory);
@@ -213,6 +241,7 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
             AtomicWrite(FilePath, encrypted);
             if (Document?.QuickUnlock is { } previousPin) CryptographicOperations.ZeroMemory(previousPin.Verifier);
             fileHash = SHA256.HashData(encrypted); envelope = candidate; Document = stored;
+            if (replacement is not null) { session!.Dispose(); session = replacement; }
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
@@ -230,9 +259,13 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
     {
         RequireUnlocked();
         if (bytes.Length > 64 * 1024 * 1024) throw new ArgumentException("Attachments are limited to 64 MB in this version.");
-        var id = Guid.NewGuid(); Directory.CreateDirectory(Path.Combine(directory, "attachments"));
         using var key = session!.Open();
-        AtomicWrite(AttachmentPath(id), Codec.Encode(Crypto.Seal(key.Bytes, bytes, Context("attachment/" + id.ToString("D")))));
+        return WriteAttachment(bytes, key.Bytes);
+    }
+    private Guid WriteAttachment(ReadOnlySpan<byte> bytes, byte[] key)
+    {
+        var id = Guid.NewGuid(); Directory.CreateDirectory(Path.Combine(directory, "attachments"));
+        AtomicWrite(AttachmentPath(id), Codec.Encode(Crypto.Seal(key, bytes, Context("attachment/" + id.ToString("D")))));
         return id;
     }
     public byte[] ReadAttachment(Guid id)
@@ -283,7 +316,7 @@ public sealed class VaultStore(string directory, IDeviceProtector device) : IAtt
                 var plain = Crypto.Open(dk, Codec.Decode<SealedBox>(blob), store.Context("attachment/" + id.ToString("D")));
                 CryptographicOperations.ZeroMemory(plain);
             }
-            store.SetPasswordGate(candidate, newPassword);
+            store.SetPasswordGate(candidate, newPassword, store.session!);
             Directory.CreateDirectory(directory);
             Directory.CreateDirectory(Path.Combine(directory, "attachments"));
             foreach (var id in store.Document.Items.SelectMany(x => x.Attachments).Distinct()) AtomicWrite(store.AttachmentPath(id), package.Attachments[id]);

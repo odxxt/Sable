@@ -60,6 +60,7 @@ public partial class MainWindow
             if (Change(d => { d.Settings.SessionMinutes = n; d.Settings.LockEveryOpen = every.IsChecked == true; })) { ShowSettings(); Tick(); }
         }, true));
         stack.Children.Add(Button(vault.Document!.QuickUnlock is null ? "Set up quick PIN" : "Change quick PIN", () => NavigateSettings(() => ShowPinSetup(true))));
+        if (vault.UsesLegacyPasswordProfile) stack.Children.Add(Text("This vault uses older password protection. Change your password to upgrade it.", 11, true));
         stack.Children.Add(Button("Change app password", () => NavigateSettings(ShowChangePassword)));
         stack.Children.Add(Button("Generate replacement recovery key", () => NavigateSettings(ShowRotateRecovery)));
         stack.Children.Add(Text(CaptureProtection.HasFailure ? "Screen capture protection is unavailable for one or more windows in this Windows session." : CaptureProtection.HasFallback || CaptureProtection.RequestedAffinity == 1 ? "Capture protection hides the content, but a blank window may remain in captures." : "Screen capture protection is active for supported Windows capture tools.", 11, true));
@@ -67,7 +68,7 @@ public partial class MainWindow
     }
     private void ShowChangePassword()
     {
-        var stack = Form("Change password.", "This updates normal access. Your recovery key remains the same.", "settings", parent: ShowSecuritySettings);
+        var stack = Form("Change password.", "This updates normal access. Your recovery key remains the same. If someone may have copied your vault, replace the recovery key too.", "settings", parent: ShowSecuritySettings);
         var current = Password(stack, "Current app password"); var next = Password(stack, "New password · at least 12 characters"); var confirm = Password(stack, "Confirm new password");
         SettingsSave(stack, AsyncButton("Change password", async () =>
         {
@@ -78,12 +79,12 @@ public partial class MainWindow
     }
     private void ShowRotateRecovery()
     {
-        var stack = Form("Replace recovery key.", "Only do this if you need a replacement. Existing backups and older vault copies still require their original key. The new key is shown once.", "settings", parent: ShowSecuritySettings);
+        var stack = Form("Replace recovery key.", "Re-encrypts your vault and attachments with a new key, so an old recovery key cannot open future copies. Existing backups and older vault copies still require their original key. The new key is shown once.", "settings", parent: ShowSecuritySettings);
         var password = Password(stack, "Current app password");
         SettingsSave(stack, AsyncButton("Generate replacement", async () =>
         {
             var value = password.Password; string? replacement = null;
-            await RunVault(() => Task.Run(() => { vault.VerifyPassword(value); replacement = vault.RotateRecoveryKey(); }), () => { Audit(AuditEvent.RecoveryChanged); ShowRecoveryKey(replacement!, () => { ShowSettings(); return Task.CompletedTask; }, true); });
+            await RunVault(() => Task.Run(() => { replacement = vault.RotateRecoveryKey(value); }), () => { Audit(AuditEvent.RecoveryChanged); RefreshQuickUnlock(); ShowRecoveryKey(replacement!, () => { ShowSettings(); return Task.CompletedTask; }, true); });
         }));
     }
     private void ShowClipboardSettings()

@@ -58,7 +58,7 @@ public partial class MainWindow
             var chosen = pin.Password;
             if (usePin)
             {
-                try { PinConfiguration.RequirePin(chosen); } catch (ArgumentException ex) { RejectInput(pin, ex.Message); return; }
+                try { PinConfiguration.RequireNewPin(chosen); } catch (ArgumentException ex) { RejectInput(pin, ex.Message); return; }
                 if (chosen != confirm.Password) { RejectInput(confirm, "PINs do not match."); return; }
             }
             draft.Pin = usePin ? chosen : "";
@@ -125,6 +125,8 @@ public partial class MainWindow
             try
             {
                 if (dialog.ShowDialog(this) != true) return;
+                if (PortableData.IsInside(dialog.FileName, AppContext.BaseDirectory, App.DataDirectory, vault.Document?.Settings.BackupDirectory ?? ""))
+                { ShowError("Save the key outside the Sable and backup folders. Anyone who copies both can open your vault."); return; }
                 File.WriteAllText(dialog.FileName, "Sable recovery key\r\nKeep this file private, outside your vault. Anyone with this key can recover the vault.\r\n\r\n" + recovery + "\r\n", new UTF8Encoding(false));
                 _ = Feedback("✓ Key saved");
             }

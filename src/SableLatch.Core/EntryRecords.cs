@@ -4,6 +4,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+// Resolve native imports from System32 only, never from the writable app folder.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace SableLatch.Core;
 
 // Instances belong to one unlock session and are never serialized.

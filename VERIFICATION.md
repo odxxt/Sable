@@ -1,5 +1,12 @@
 # Verification
 
+## Unreleased key rotation and process hardening
+
+- **436 core checks** and **46 Windows module checks** passed on .NET 10.0.16 with synthetic vaults. The 33 new core checks take the data key from an older vault copy and confirm it cannot open the index or attachments after the recovery key is replaced. They also cover splicing old gates into a new file, a refused commit, and stale PIN tickets.
+- A planted PowerShell module that shadows `ConvertFrom-Json` ran in an unprotected control script and did not run in the network script or the script loader. These checks run without elevation. Real UAC approval still needs a manual test.
+- UI rehearsals passed: 7 security, 19 navigation, 62 starter and 38 network profile checks. The older `--preview-v91` rehearsal stops at PreviewV91.cs line 50. It fails the same way on commit ab5d4dc.
+- `build.ps1 -Portable` completed with locked dependencies. NuGet reported no known advisories on 24 December 2026. There was no independent audit.
+
 ## 9.9.0 standalone delivery
 
 The build 1 refresh passed 40 Windows module checks including the same-version comparison. Installer rehearsals upgraded the original 9.9.0 ZIP using synthetic data on Windows PowerShell 5.1 and PowerShell 7. A separate test exercised the About updater's process handoff with a local package, simulated host exit and an isolated custom data folder. The replacement process acquired the lease on that same folder.

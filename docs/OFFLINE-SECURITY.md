@@ -46,7 +46,7 @@ Sable uses symmetric AES-256-GCM for data. NIST continues to support AES-256 for
 1. Keep an encrypted backup and the credentials needed to restore it before trying the development build. Test a restore into an empty directory. A saved vault in the new record format requires a compatible build.
 2. Opening a legacy vault reads its old single plaintext document once per unlock until a save migrates it. The next successful write persists the individually sealed records. A near-limit vault can grow because each record adds an authenticated envelope. The 256 MiB file limit still applies.
 3. Change the vault password to enroll its 128 MiB Argon2id profile if it still uses 64 MiB. Set a new backup password in **Backups & restore** to enroll ML-KEM. With the old configuration, automatic backups continue in their original RSA format. Backups remain optional.
-4. Keep the recovery key and password that correspond to each retained archive. Updating the app or rotating a password cannot change a stolen copy. Rewrapping a vault password reuses the underlying data key. If the data key might have been stolen, move to a fresh vault and rotate the saved credentials at their issuers.
+4. Keep the recovery key and password that correspond to each retained archive. Updating the app or rotating a password cannot change a stolen copy. Changing the vault password reuses the underlying data key. **Generate replacement recovery key** creates a new data key and re-encrypts the vault and attachments. If an old copy might have been stolen, do both and rotate the saved credentials at their issuers.
 
 ## Remaining risks and priorities
 
