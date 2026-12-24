@@ -54,7 +54,7 @@ Check(Rejected(ReleaseFixture("9.10.0", signatures: 0)) && Rejected(ReleaseFixtu
 Check(Rejected(ReleaseFixture("9.10.0", label: "Sable build 01")) && Rejected(ReleaseFixture("9.10.0", label: "Sable build 65536")) &&
     Rejected(ReleaseFixture("9.10.0", label: "other")), "Reject ambiguous and out-of-range Windows build labels");
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", signatures: 0)).Build < installedVersion, "Historical unsigned releases do not prompt");
-Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.1")).Build == installedVersion &&
+Check(UpdateNotifications.ReadRelease(ReleaseFixture(installedVersion.ToString(3), label: $"Sable build {installedVersion.Revision}")).Build == installedVersion &&
     UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", label: "Sable build 1")).Build < installedVersion, "Current and older releases stay quiet");
 var checkTime = DateTime.UnixEpoch.Ticks;
 Check(UpdateNotifications.CheckDue(0, checkTime) && !UpdateNotifications.CheckDue(checkTime, checkTime) &&

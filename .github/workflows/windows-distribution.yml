@@ -1,0 +1,67 @@
+name: Windows distribution
+on:
+  push:
+    branches: [security/verified-hardening]
+  workflow_dispatch:
+  release:
+    types: [published]
+
+# No signing credentials, repository writes or third-party actions.
+permissions: {}
+jobs:
+  distribution:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the exact public commit
+        run: |
+          git init .
+          git -c core.autocrlf=true fetch --depth=1 "https://github.com/$env:GITHUB_REPOSITORY.git" $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw 'Fetch failed' }
+          git -c core.autocrlf=true checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected commit' }
+      - name: Build a test package and rehearse upgrades with ephemeral keys
+        if: github.event_name != 'release'
+        run: |
+          $sdk = Join-Path $env:RUNNER_TEMP 'sdk'
+          $archive = "$sdk.zip"
+          curl.exe -fsSL --retry 3 https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip -o $archive
+          if ($LASTEXITCODE -or (Get-FileHash $archive -Algorithm SHA512).Hash -ne '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282') { throw 'Invalid SDK' }
+          [IO.Compression.ZipFile]::ExtractToDirectory($archive,$sdk)
+          $env:DOTNET_ROOT = $sdk
+          $env:PATH = "$sdk;$env:PATH"
+          dotnet publish src/SableLatch.Desktop -c Release -r win-x64 --self-contained true -p:RestoreLockedMode=true -p:DebugType=None -p:DebugSymbols=false -o artifacts/Sable-portable
+          if ($LASTEXITCODE) { throw 'Publish failed' }
+          & ./tools/Pack-Release.ps1
+          $old = Join-Path $env:RUNNER_TEMP 'previous.zip'
+          curl.exe -fsSL --retry 3 https://github.com/odxxt/Sable/releases/download/v9.9.1/Sable-v9.9.1-win-x64.zip -o $old
+          if ($LASTEXITCODE -or (Get-FileHash $old).Hash -ne '13BA659342398F372697A1C562D4B1FAB1798DCF720DBF2B6AF665C1DC307DD5') { throw 'Invalid prior package' }
+          $package = (Get-Item ./artifacts/release/*-win-x64.zip).FullName
+          foreach ($shell in 'powershell','pwsh') {
+            & $shell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File ./tests/Installer.Tests.ps1 -Package $package -Previous $old
+            if ($LASTEXITCODE) { throw "Failed on $shell" }
+          }
+      - name: Verify the public release with the installer from the tagged commit
+        if: github.event_name == 'release'
+        run: |
+          $version = ([xml](Get-Content ./src/SableLatch.Desktop/SableLatch.Desktop.csproj -Raw)).Project.PropertyGroup.FileVersion
+          $tag = 'v' + ([version]$version).ToString(3)
+          if ($env:GITHUB_REF_NAME -cne $tag) { throw 'Unexpected release tag' }
+          $zip = "Sable-$tag-win-x64.zip"
+          $sums = "SHA256SUMS-$tag.txt"
+          $dir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/bundle"
+          foreach ($file in $zip,"$zip.sig","Sable-$tag-source.zip",'install.ps1',$sums,"$sums.sig") {
+            curl.exe -fsSL --retry 4 "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$file" -o "$dir/$file"
+            if ($LASTEXITCODE) { throw "Missing $file" }
+          }
+          foreach ($shell in 'powershell','pwsh') {
+            & $shell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File ./install.ps1 -SableAction verify -Package "$dir/$zip" -PackageVersion $version -VerifyBundle
+            if ($LASTEXITCODE) { throw "Release verification failed on $shell" }
+          }

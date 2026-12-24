@@ -58,7 +58,7 @@ $output = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.Ge
 $portable = "Sable-$tag-win-x64.zip"
 $source = "Sable-$tag-source.zip"
 $checksums = "SHA256SUMS-$tag.txt"
-foreach ($name in $portable,$source,$checksums) {
+foreach ($name in $portable,$source,$checksums,'install.ps1',"$portable.sig","$checksums.sig") {
     if (Test-Path -LiteralPath "$output\$name") { throw "Use an empty output directory. $name exists." }
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -70,10 +70,11 @@ try {
 } finally { $zip.Dispose() }
 git -C $root archive --format=zip "--output=$output\$source" $commit
 if ($LASTEXITCODE) { throw 'Source archive failed.' }
-$lines = foreach ($name in $portable,$source) {
+[IO.File]::Copy("$publish\install.ps1", "$output\install.ps1")
+$lines = foreach ($name in $portable,$source,'install.ps1') {
     $hash = (Get-FileHash -LiteralPath "$output\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name"
 }
-[IO.File]::WriteAllLines("$output\$checksums", [string[]]$lines, [Text.Encoding]::ASCII)
+[IO.File]::WriteAllText("$output\$checksums", ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
 $lines
-Write-Warning "Unsigned output. Use the offline signer for $portable with version $version before publication."
+Write-Warning "Unsigned output. Sign $portable with -Bundle and version $version before publication."

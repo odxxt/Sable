@@ -7,7 +7,8 @@ param(
     [switch]$NoLaunch,
     [string]$DataDir,
     [string]$Package,
-    [version]$PackageVersion
+    [version]$PackageVersion,
+    [switch]$VerifyBundle
 )
 
 # Local scope also keeps functions and preferences out of an interactive iex session.
@@ -15,10 +16,10 @@ param(
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'Continue'
     $repository = 'odxxt/Sable'
-    $minimum = [version]'9.9.0'
-    # A dedicated ECDSA P-256 CNG public blob. Provision offline before the first signed build.
+    $minimum = [version]'9.9.2'
+    # Dedicated ECDSA P-256 CNG public blob. Clients verify with software, including on PCs without a TPM.
     # No environment variable, command-line switch or network response can supply this pin.
-    $releasePublicKey = ''
+    $releasePublicKey = 'RUNTMSAAAAAQb6YxjdcJHwlsElFLQZm0a5Tb3pqTmzQ78fczcRPPU1XHnsFwQbjqxdSsYw7jLUBV7dszau2hHYsAOQXZf4JP'
 
     function Get-SableVersion([string]$Folder) {
         $exe = Join-Path $Folder 'Sable.exe'
@@ -166,21 +167,26 @@ param(
     }
 
     function Assert-SableSignature($Release, [byte[]]$Signature) {
+        $file = "Sable-v$($Release.Version.ToString(3))-win-x64.zip"
+        $size = $Release.Size.ToString([Globalization.CultureInfo]::InvariantCulture)
+        $message = "Sable/release/v1`nstable`n$file`n$($Release.Version)`n$size`n$($Release.Hash)`n"
+        Assert-SableSignedBytes ([Text.Encoding]::ASCII.GetBytes($message)) $Signature
+    }
+
+    function Assert-SableSignedBytes([byte[]]$MessageBytes, [byte[]]$Signature) {
         if (!$releasePublicKey) { throw 'No release key enrolled. This preview cannot install updates.' }
         if ($Signature.Length -ne 64) { throw 'Invalid release signature size.' }
         $blob = [Convert]::FromBase64String($releasePublicKey)
         if ($blob.Length -ne 72 -or [BitConverter]::ToString($blob,0,8) -cne '45-43-53-31-20-00-00-00') {
             throw 'Invalid pinned release key.'
         }
-        $key = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        $key = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob,
+            [Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider)
         $verifier = $null
         try {
             $verifier = [Security.Cryptography.ECDsaCng]::new($key)
             $verifier.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
-            $file = "Sable-v$($Release.Version.ToString(3))-win-x64.zip"
-            $size = $Release.Size.ToString([Globalization.CultureInfo]::InvariantCulture)
-            $message = "Sable/release/v1`nstable`n$file`n$($Release.Version)`n$size`n$($Release.Hash)`n"
-            if (!$verifier.VerifyData([Text.Encoding]::ASCII.GetBytes($message), $Signature)) {
+            if (!$verifier.VerifyData($MessageBytes, $Signature)) {
                 throw 'Invalid release signature. No update was installed.'
             }
         } finally {
@@ -517,19 +523,39 @@ param(
             $hash = (Get-FileHash -InputStream $archive -Algorithm SHA256).Hash.ToLowerInvariant()
             $candidate = [pscustomobject]@{ Version = $PackageVersion; Size = $archive.Length; Hash = $hash }
             Assert-SableSignature $candidate ([IO.File]::ReadAllBytes("$path.sig"))
+            if ($VerifyBundle) {
+                $folder = [IO.Path]::GetDirectoryName($path)
+                $tag = "v$($PackageVersion.ToString(3))"
+                $manifest = Join-Path $folder "SHA256SUMS-$tag.txt"
+                if ([IO.FileInfo]::new($manifest).Length -gt 1024 -or [IO.FileInfo]::new("$manifest.sig").Length -ne 64) {
+                    throw 'Invalid checksum manifest size.'
+                }
+                $bytes = [IO.File]::ReadAllBytes($manifest)
+                $domain = [Text.Encoding]::ASCII.GetBytes("Sable/checksums/v1`n$PackageVersion`n")
+                Assert-SableSignedBytes ([byte[]]($domain + $bytes)) ([IO.File]::ReadAllBytes("$manifest.sig"))
+                $lines = @("$hash  Sable-$tag-win-x64.zip")
+                foreach ($name in "Sable-$tag-source.zip",'install.ps1') {
+                    $digest = (Get-FileHash -LiteralPath (Join-Path $folder $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+                    $lines += "$digest  $name"
+                }
+                if (![string]::Equals([Text.Encoding]::ASCII.GetString($bytes), ($lines -join "`n") + "`n", [StringComparison]::Ordinal)) {
+                    throw 'Distribution files do not match signed checksums.'
+                }
+            }
             $archive.Position = 0
             [void](Expand-SableRelease $archive $stage $PackageVersion)
             if ((Get-FileHash -LiteralPath $PSCommandPath).Hash -ne (Get-FileHash -LiteralPath "$stage\install.ps1").Hash) {
                 throw 'Packaged installer differs from the trusted release script.'
             }
-            Write-Output "Verified Sable $PackageVersion. Asset label 'Sable build $($PackageVersion.Revision)'. SHA-256 $hash"
+            $scope = if ($VerifyBundle) { 'full bundle' } else { 'Windows package only' }
+            Write-Output "Verified Sable $PackageVersion. Scope $scope. Asset label 'Sable build $($PackageVersion.Revision)'. SHA-256 $hash"
         } finally {
             $archive.Dispose()
             if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) }
         }
         return
     }
-    if ($Package -or $PackageVersion) { throw 'Package arguments require -SableAction verify.' }
+    if ($Package -or $PackageVersion -or $VerifyBundle) { throw 'Package arguments require -SableAction verify.' }
     $fromApp = $SableAction -in 'about-update','finish-update'
     $finish = $SableAction -eq 'finish-update'
     $release = $null

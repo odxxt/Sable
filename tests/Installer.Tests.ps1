@@ -94,9 +94,37 @@ try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $trusted, 'install.ps1')
     } finally { $zip.Dispose() }
     [IO.File]::Delete("$localPackage.sig")
-    & $signer -SigningKey $signingKey -Package $localPackage -Version $versionToSign
-    $verified = & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign
+    $standalone = Join-Path $testRoot 'install.ps1'
+    [IO.File]::Copy($trusted,$standalone)
+    $sourceArchive = Join-Path $testRoot "Sable-$tag-source.zip"
+    [IO.File]::WriteAllText($sourceArchive,'synthetic source bytes')
+    $sums = Join-Path $testRoot "SHA256SUMS-$tag.txt"
+    $lines = foreach ($path in $localPackage,$sourceArchive,$standalone) {
+        (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($path)
+    }
+    [IO.File]::WriteAllText($sums, ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
+    [void][IO.Directory]::CreateDirectory("$sums.sig")
+    Assert-Rejection { & $signer -SigningKey $signingKey -Package $localPackage -Version $versionToSign -Bundle } 'denied|exists|access'
+    Assert-Installer (![IO.File]::Exists("$localPackage.sig")) 'failed bundle signing removed only the partial signature'
+    [IO.Directory]::Delete("$sums.sig")
+    & $signer -SigningKey $signingKey -Package $localPackage -Version $versionToSign -Bundle
+    $verified = & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign -VerifyBundle
     Assert-Installer ($verified -like "Verified Sable $versionToSign.*") 'offline release verification uses the pinned key, packaged helper and executable version'
+    Assert-Rejection { & $trusted -VerifyBundle } 'require -SableAction verify'
+    $goodSig = [IO.File]::ReadAllBytes("$sums.sig")
+    [IO.File]::WriteAllBytes("$sums.sig", [byte[]]::new(63))
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign -VerifyBundle } 'Invalid checksum manifest size'
+    [IO.File]::WriteAllBytes("$sums.sig", $originalSignature)
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign -VerifyBundle } 'Invalid release signature'
+    [IO.File]::WriteAllBytes("$sums.sig", $goodSig)
+    [IO.File]::AppendAllText($sourceArchive,'changed')
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign -VerifyBundle } 'do not match signed checksums'
+    [IO.File]::WriteAllText($sourceArchive,'synthetic source bytes')
+    [IO.File]::AppendAllText($standalone,'changed')
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign -VerifyBundle } 'do not match signed checksums'
+    [IO.File]::Copy($trusted,$standalone,$true)
+    [IO.File]::AppendAllText($sums,'changed')
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign -VerifyBundle } 'Invalid release signature'
     $otherBuild = [version]($tag.Substring(1) + '.1')
     Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $otherBuild } 'Invalid release signature'
     [IO.File]::Delete("$localPackage.sig")
@@ -123,6 +151,9 @@ try {
     $fixture.prerelease = $true
     Assert-Rejection { & $installer -InstallDir $target } 'invalid stable release'
     $fixture.prerelease = $false
+    $fixture.tag_name = 'v9.9.1'
+    Assert-Rejection { & $installer -InstallDir $target } 'predates'
+    $fixture.tag_name = $tag
     $fixture.assets = @($asset)
     Assert-Rejection { & $installer -InstallDir $target } 'Missing or invalid release signature'
     $fixture.assets = @($asset,$signatureAsset,$signatureAsset)
@@ -194,7 +225,7 @@ try {
     $same = & $installer -InstallDir $updated
     Assert-Installer ($same -match 'already up to date' -and !$launches.Count) 'repeat installation is a no-op'
     $interrupted = Join-Path $testRoot 'interrupted'
-    $old = Join-Path $interrupted 'Sable v9.9.0'
+    $old = Join-Path $interrupted 'Sable v9.9.1'
     $new = Join-Path $interrupted "Sable $tag"
     $stage = Join-Path $interrupted ('.sable-stage-' + [guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory((Join-Path $stage 'previous'))
