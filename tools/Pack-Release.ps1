@@ -6,6 +6,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..").Path
+$pin = [regex]::Match([IO.File]::ReadAllText("$root\install.ps1"), '(?m)^    \$releasePublicKey = ''([A-Za-z0-9+/]{96})''\r?$')
+if (!$pin.Success) {
+    throw 'Enroll the dedicated P-256 release public key first. See docs/RELEASE-TRUST.md.'
+}
+$blob = [Convert]::FromBase64String($pin.Groups[1].Value)
+if ([BitConverter]::ToString($blob,0,8) -cne '45-43-53-31-20-00-00-00') { throw 'Expected a P-256 public key.' }
+$public = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+$public.Dispose()
 if (!$Packages) { $Packages = Join-Path $env:USERPROFILE '.nuget\packages' }
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo("$publish\Sable.exe").FileVersion
@@ -68,3 +76,4 @@ $lines = foreach ($name in $portable,$source) {
 }
 [IO.File]::WriteAllLines("$output\$checksums", [string[]]$lines, [Text.Encoding]::ASCII)
 $lines
+Write-Warning "Unsigned output. Use the offline signer for $portable with version $version before publication."

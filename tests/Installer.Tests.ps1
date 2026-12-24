@@ -22,7 +22,17 @@ $asset = [pscustomobject]@{
 }
 $tag = $asset.name.Replace('Sable-', '').Replace('-win-x64.zip', '')
 $updated = Join-Path $testRoot "Sable $tag"
-$fixture = [pscustomobject]@{ tag_name = $tag; draft = $false; prerelease = $false; assets = @($asset) }
+$signatureAsset = [pscustomobject]@{ name = "$($asset.name).sig"; size = 64 }
+$fixture = [pscustomobject]@{ tag_name = $tag; draft = $false; prerelease = $false; assets = @($asset,$signatureAsset) }
+# Replace the source pin only in an isolated copy of the script. Never write a private key.
+$signingKey = [Security.Cryptography.ECDsaCng]::new(256)
+$signer = "$PSScriptRoot\..\tools\Sign-Release.ps1"
+$testPin = & $signer -SigningKey $signingKey -ShowPublicKey
+$pinLine = [regex]::Match($source, '(?m)^    \$releasePublicKey = ''[^'']*''').Value
+if (!$pinLine) { throw 'Missing release key declaration.' }
+$source = $source.Replace($pinLine, "    `$releasePublicKey = '$testPin'")
+$versionToSign = [version]($tag.Substring(1) + '.0')
+$downloads = [Collections.Generic.List[string]]::new()
 function Invoke-RestMethod {
     param($Uri,$Headers,$TimeoutSec,[switch]$UseBasicParsing)
     if ($Uri -cne 'https://api.github.com/repos/odxxt/Sable/releases/latest') { throw "Unexpected metadata URL $Uri" }
@@ -33,6 +43,11 @@ $text = $source.Replace("[Environment]::GetFolderPath('MyDocuments')", '$documen
     Replace('function Get-SableShortcutRoots {', 'function Get-SableShortcutRoots { $shortcutRoot; return;').
     Replace('function Save-SableDownload($Release, [string]$Path) {', @'
 function Save-SableDownload($Release, [string]$Path) {
+        $downloads.Add($Release.Url)
+        if ($Release.Url -ceq "https://github.com/odxxt/Sable/releases/download/$tag/$($asset.name).sig" -and $Release.Size -eq 64) {
+            [IO.File]::WriteAllBytes($Path, $testSignature)
+            return
+        }
         if ($Release.Url -cne "https://github.com/odxxt/Sable/releases/download/$tag/$($asset.name)") { throw 'Unexpected package URL' }
         [IO.File]::Copy($packagePath, $Path)
         return
@@ -62,9 +77,31 @@ function Assert-Rejection([scriptblock]$Operation,[string]$Expected) {
 }
 try {
     [void][IO.Directory]::CreateDirectory($testRoot)
+    $localPackage = Join-Path $testRoot $asset.name
+    [IO.File]::Copy($packagePath, $localPackage)
+    & $signer -SigningKey $signingKey -Package $localPackage -Version $versionToSign
+    $testSignature = [IO.File]::ReadAllBytes("$localPackage.sig")
+    $originalSignature = $testSignature.Clone()
     [void][IO.Directory]::CreateDirectory($shortcutRoot)
     $documentsRoot = Join-Path $testRoot 'Documents'
     [void][IO.Directory]::CreateDirectory($documentsRoot)
+    $trusted = Join-Path $testRoot 'trusted.ps1'
+    [IO.File]::WriteAllText($trusted, $source)
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign } 'Packaged installer differs'
+    $zip = [IO.Compression.ZipFile]::Open($localPackage, 'Update')
+    try {
+        $zip.GetEntry('install.ps1').Delete()
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $trusted, 'install.ps1')
+    } finally { $zip.Dispose() }
+    [IO.File]::Delete("$localPackage.sig")
+    & $signer -SigningKey $signingKey -Package $localPackage -Version $versionToSign
+    $verified = & $trusted -SableAction verify -Package $localPackage -PackageVersion $versionToSign
+    Assert-Installer ($verified -like "Verified Sable $versionToSign.*") 'offline release verification uses the pinned key, packaged helper and executable version'
+    $otherBuild = [version]($tag.Substring(1) + '.1')
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $otherBuild } 'Invalid release signature'
+    [IO.File]::Delete("$localPackage.sig")
+    & $signer -SigningKey $signingKey -Package $localPackage -Version $otherBuild
+    Assert-Rejection { & $trusted -SableAction verify -Package $localPackage -PackageVersion $otherBuild } 'Executable version does not match'
     [IO.Compression.ZipFile]::ExtractToDirectory($oldPackage, $target)
     $canaries = @('Sable-data/vault.sable','Sable-data/attachments/a.sableblob','Sable-data/modules/example/manifest.json',
         'SableLatch-data/vault.sable','SableLatch-data/host.json','personal.txt','backups/old.sablebackup','update-notifications.enabled')
@@ -86,10 +123,53 @@ try {
     $fixture.prerelease = $true
     Assert-Rejection { & $installer -InstallDir $target } 'invalid stable release'
     $fixture.prerelease = $false
+    $fixture.assets = @($asset)
+    Assert-Rejection { & $installer -InstallDir $target } 'Missing or invalid release signature'
+    $fixture.assets = @($asset,$signatureAsset,$signatureAsset)
+    Assert-Rejection { & $installer -InstallDir $target } 'Missing or invalid release signature'
+    $fixture.assets = @($asset,$signatureAsset)
+    $noKey = [scriptblock]::Create($text.Replace($testPin,''))
+    Assert-Rejection { & $noKey -InstallDir $target } 'No release key enrolled'
+    $wrongKey = [Security.Cryptography.ECDsaCng]::new(256)
+    try {
+        $otherPin = & $signer -SigningKey $wrongKey -ShowPublicKey
+        $incorrect = [scriptblock]::Create($text.Replace($testPin,$otherPin))
+        Assert-Rejection { & $incorrect -InstallDir $target } 'Invalid release signature'
+    } finally { $wrongKey.Dispose() }
+    $testSignature[0] = $testSignature[0] -bxor 1
+    Assert-Rejection { & $installer -InstallDir $target } 'Invalid release signature'
+    $testSignature = [byte[]]::new(63)
+    Assert-Rejection { & $installer -InstallDir $target } 'Invalid release signature size'
+    $testSignature = [byte[]]::new(65)
+    Assert-Rejection { & $installer -InstallDir $target } 'Invalid release signature size'
+    $testSignature = $originalSignature
+    $asset.label = 'Sable build 1'
+    Assert-Rejection { & $installer -InstallDir $target } 'Invalid release signature'
+    $asset.label = 'Sable build 0'
+    $oldHash = $env:SABLE_UPDATE_HASH
+    $oldVersion = $env:SABLE_UPDATE_VERSION
+    try {
+        $env:SABLE_UPDATE_HASH = $asset.digest.Substring(7)
+        $env:SABLE_UPDATE_VERSION = $otherBuild.ToString()
+        Assert-Rejection { & $installer -InstallDir $target -SableAction about-update } 'Release changed'
+    } finally {
+        $env:SABLE_UPDATE_HASH = $oldHash
+        $env:SABLE_UPDATE_VERSION = $oldVersion
+    }
+    $asset.size++
+    Assert-Rejection { & $installer -InstallDir $target } 'Invalid release signature'
+    $asset.size--
     $correctHash = $asset.digest
     $asset.digest = 'sha256:' + ('0' * 64)
-    Assert-Rejection { & $installer -InstallDir $target } 'failed SHA-256'
+    Assert-Rejection { & $installer -InstallDir $target } 'Invalid release signature'
     $asset.digest = $correctHash
+    Assert-Installer (!@($downloads | Where-Object { !$_.EndsWith('.sig') }).Count) 'invalid signatures stop before ZIP download'
+    $validPackage = $packagePath
+    $packagePath = Join-Path $testRoot 'mismatch.zip'
+    [IO.File]::WriteAllText($packagePath, 'mismatch')
+    Assert-Rejection { & $installer -InstallDir $target } 'failed SHA-256'
+    $packagePath = $validPackage
+    Assert-Installer ((Get-FileHash -LiteralPath "$target\Sable.exe").Hash -eq $original -and !$launches.Count) 'signature failures preserve existing app and launch nothing'
     Assert-Rejection { & $installer -InstallDir $testRoot } 'unrelated files'
     $held = [IO.File]::Open("$target\Sable.exe", 'Open', 'Read', 'Read')
     try { Assert-Rejection { & $installer -InstallDir $target } 'Exit Sable' }
@@ -158,7 +238,12 @@ try {
     $packagePath = $unsafePackage
     $asset.digest = 'sha256:' + (Get-FileHash -LiteralPath $packagePath).Hash
     $asset.size = [IO.FileInfo]::new($packagePath).Length
+    [IO.File]::Delete("$localPackage.sig")
+    [IO.File]::Copy($packagePath, $localPackage, $true)
+    & $signer -SigningKey $signingKey -Package $localPackage -Version $versionToSign
+    $testSignature = [IO.File]::ReadAllBytes("$localPackage.sig")
     Assert-Rejection { & $installer -InstallDir (Join-Path $testRoot 'bad') } 'Unexpected release entry'
 } finally {
+    $signingKey.Dispose()
     if ([IO.Directory]::Exists($testRoot)) { [IO.Directory]::Delete($testRoot, $true) }
 }

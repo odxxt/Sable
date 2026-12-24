@@ -35,11 +35,12 @@ try
 {
 var checks = new List<string>();
 void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); checks.Add("PASS: " + name); Console.WriteLine(checks[^1]); }
-byte[] ReleaseFixture(string version, bool preview = false, string platform = "win-x64", string? label = null) =>
+byte[] ReleaseFixture(string version, bool preview = false, string platform = "win-x64", string? label = null, int signatures = 1, int signatureSize = 64) =>
     System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
         draft = false, prerelease = preview, tag_name = "v" + version,
-        assets = new[] { new { name = $"Sable-v{version}-{platform}.zip", label, size = 1024, digest = "sha256:" + new string('a', 64) } }
+        assets = new object[] { new { name = $"Sable-v{version}-{platform}.zip", label, size = 1024, digest = "sha256:" + new string('a', 64) } }
+            .Concat(Enumerable.Repeat<object>(new { name = $"Sable-v{version}-{platform}.zip.sig", size = signatureSize }, signatures))
     });
 var installedVersion = UpdateNotifications.Installed;
 bool Rejected(byte[] data)
@@ -48,6 +49,11 @@ bool Rejected(byte[] data)
     catch (InvalidDataException) { return true; }
 }
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.10.0")).Build > installedVersion, "A newer stable Windows release qualifies for a notification");
+Check(Rejected(ReleaseFixture("9.10.0", signatures: 0)) && Rejected(ReleaseFixture("9.10.0", signatures: 2)) &&
+    Rejected(ReleaseFixture("9.10.0", signatureSize: 65)), "A newer package needs exactly one matching signature asset");
+Check(Rejected(ReleaseFixture("9.10.0", label: "Sable build 01")) && Rejected(ReleaseFixture("9.10.0", label: "Sable build 65536")) &&
+    Rejected(ReleaseFixture("9.10.0", label: "other")), "Reject ambiguous and out-of-range Windows build labels");
+Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", signatures: 0)).Build < installedVersion, "Historical unsigned releases do not prompt");
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.1")).Build == installedVersion &&
     UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", label: "Sable build 1")).Build < installedVersion, "Current and older releases stay quiet");
 var checkTime = DateTime.UnixEpoch.Ticks;

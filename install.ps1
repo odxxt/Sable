@@ -1,11 +1,13 @@
 # Windows PowerShell 5.1 or PowerShell 7 on Windows x64.
-# Run directly, or pipe this script from the official GitHub repository to iex.
+# Use a previously authenticated copy. See docs/RELEASE-TRUST.md.
 param(
-    [ValidateSet('install', 'update', 'check', 'version', 'notify-on', 'notify-off', 'about-update', 'finish-update')]
+    [ValidateSet('install', 'update', 'check', 'verify', 'version', 'notify-on', 'notify-off', 'about-update', 'finish-update')]
     [string]$SableAction = 'install',
     [string]$InstallDir,
     [switch]$NoLaunch,
-    [string]$DataDir
+    [string]$DataDir,
+    [string]$Package,
+    [version]$PackageVersion
 )
 
 # Local scope also keeps functions and preferences out of an interactive iex session.
@@ -14,6 +16,9 @@ param(
     $ProgressPreference = 'Continue'
     $repository = 'odxxt/Sable'
     $minimum = [version]'9.9.0'
+    # A dedicated ECDSA P-256 CNG public blob. Provision offline before the first signed build.
+    # No environment variable, command-line switch or network response can supply this pin.
+    $releasePublicKey = ''
 
     function Get-SableVersion([string]$Folder) {
         $exe = Join-Path $Folder 'Sable.exe'
@@ -84,6 +89,7 @@ param(
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $last = 0L
         $message = "Downloading Sable v$($Release.Version.ToString(3)) - Windows x64"
+        if ($Release.Url.EndsWith('.sig', [StringComparison]::Ordinal)) { $message = 'Downloading release signature...' }
         Write-SableStatus $message
         try {
             $headers = $client.GetAsync($Release.Url, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $timeout.Token)
@@ -129,24 +135,57 @@ param(
         $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'Sable-Portable-Installer' }
         $release = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$repository/releases/latest" -Headers $headers -TimeoutSec 30
         $tag = $release.tag_name
-        if ($release.draft -or $release.prerelease -or $tag -cnotmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') {
+        if ($release.draft -isnot [bool] -or $release.prerelease -isnot [bool] -or
+            $release.draft -or $release.prerelease -or $tag -isnot [string] -or
+            $tag -cnotmatch '\Av(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\z') {
             throw 'GitHub returned an invalid stable release.'
         }
         $version = [version]$tag.Substring(1)
         if ($version -lt $minimum) { throw "Latest release $tag predates the standalone updater. Try again later." }
         $name = "Sable-$tag-win-x64.zip"
         $assets = @($release.assets | Where-Object { $_.name -ceq $name })
-        if ($assets.Count -ne 1 -or $assets[0].digest -notmatch '^sha256:[a-fA-F0-9]{64}$' -or
+        if ($assets.Count -ne 1 -or $assets[0].digest -isnot [string] -or $assets[0].digest -cnotmatch '\Asha256:[a-fA-F0-9]{64}\z' -or
+            ($assets[0].size -isnot [int] -and $assets[0].size -isnot [long]) -or
             $assets[0].size -le 0 -or $assets[0].size -gt 256MB) {
             throw "Missing or invalid Windows package or SHA-256 digest for $tag."
         }
         $build = 0
-        if ($assets[0].label -cmatch '^Sable build ([0-9]{1,5})$') { $build = [int]$Matches[1] }
+        if ($assets[0].label -cmatch '\ASable build (0|[1-9][0-9]{0,4})\z') { $build = [int]$Matches[1] }
+        elseif ($assets[0].label) { throw 'Invalid Sable build label.' }
+        if ([Math]::Max([Math]::Max($version.Major,$version.Minor),[Math]::Max($version.Build,$build)) -gt 65535) {
+            throw 'Invalid Windows version.'
+        }
+        $signatures = @($release.assets | Where-Object { $_.name -ceq "$name.sig" })
         return [pscustomobject]@{
             Version = [version]"$version.$build"
             Url = "https://github.com/$repository/releases/download/$tag/$name"
-            Hash = $assets[0].digest.Substring(7)
+            Hash = $assets[0].digest.Substring(7).ToLowerInvariant()
             Size = [long]$assets[0].size
+            HasSignature = $signatures.Count -eq 1 -and $signatures[0].size -eq 64
+        }
+    }
+
+    function Assert-SableSignature($Release, [byte[]]$Signature) {
+        if (!$releasePublicKey) { throw 'No release key enrolled. This preview cannot install updates.' }
+        if ($Signature.Length -ne 64) { throw 'Invalid release signature size.' }
+        $blob = [Convert]::FromBase64String($releasePublicKey)
+        if ($blob.Length -ne 72 -or [BitConverter]::ToString($blob,0,8) -cne '45-43-53-31-20-00-00-00') {
+            throw 'Invalid pinned release key.'
+        }
+        $key = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+        $verifier = $null
+        try {
+            $verifier = [Security.Cryptography.ECDsaCng]::new($key)
+            $verifier.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
+            $file = "Sable-v$($Release.Version.ToString(3))-win-x64.zip"
+            $size = $Release.Size.ToString([Globalization.CultureInfo]::InvariantCulture)
+            $message = "Sable/release/v1`nstable`n$file`n$($Release.Version)`n$size`n$($Release.Hash)`n"
+            if (!$verifier.VerifyData([Text.Encoding]::ASCII.GetBytes($message), $Signature)) {
+                throw 'Invalid release signature. No update was installed.'
+            }
+        } finally {
+            if ($verifier) { $verifier.Dispose() }
+            $key.Dispose()
         }
     }
 
@@ -159,9 +198,10 @@ param(
         }
     }
 
-    function Expand-SableRelease([string]$Archive, [string]$Stage, [version]$Version) {
+    function Expand-SableRelease([IO.Stream]$Archive, [string]$Stage, [version]$Version) {
+        Add-Type -AssemblyName System.IO.Compression
         Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+        $zip = [IO.Compression.ZipArchive]::new($Archive, [IO.Compression.ZipArchiveMode]::Read, $true)
         $files = [Collections.Generic.List[string]]::new()
         $size = 0L
         try {
@@ -459,6 +499,37 @@ param(
     if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or ![Environment]::Is64BitOperatingSystem) {
         throw 'Sable requires 64-bit Windows.'
     }
+    if ($SableAction -eq 'verify') {
+        # Offline release preflight. Run this exact, independently trusted release script from disk.
+        if (!$PSCommandPath -or !$Package -or !$PackageVersion -or $PackageVersion.Revision -lt 0) {
+            throw 'Run a trusted installer file with -Package and the full four-part -PackageVersion.'
+        }
+        $path = (Resolve-Path -LiteralPath $Package).Path
+        if ([IO.Path]::GetFileName($path) -cne "Sable-v$($PackageVersion.ToString(3))-win-x64.zip") {
+            throw 'Unexpected release package name.'
+        }
+        if ([IO.FileInfo]::new("$path.sig").Length -ne 64) { throw 'Invalid release signature size.' }
+        $stage = Join-Path ([IO.Path]::GetTempPath()) ('sable-verify-' + [guid]::NewGuid().ToString('N'))
+        $cancelSignal = $null
+        $archive = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        try {
+            if (!$archive.Length -or $archive.Length -gt 256MB) { throw 'Invalid package size.' }
+            $hash = (Get-FileHash -InputStream $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            $candidate = [pscustomobject]@{ Version = $PackageVersion; Size = $archive.Length; Hash = $hash }
+            Assert-SableSignature $candidate ([IO.File]::ReadAllBytes("$path.sig"))
+            $archive.Position = 0
+            [void](Expand-SableRelease $archive $stage $PackageVersion)
+            if ((Get-FileHash -LiteralPath $PSCommandPath).Hash -ne (Get-FileHash -LiteralPath "$stage\install.ps1").Hash) {
+                throw 'Packaged installer differs from the trusted release script.'
+            }
+            Write-Output "Verified Sable $PackageVersion. Asset label 'Sable build $($PackageVersion.Revision)'. SHA-256 $hash"
+        } finally {
+            $archive.Dispose()
+            if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage, $true) }
+        }
+        return
+    }
+    if ($Package -or $PackageVersion) { throw 'Package arguments require -SableAction verify.' }
     $fromApp = $SableAction -in 'about-update','finish-update'
     $finish = $SableAction -eq 'finish-update'
     $release = $null
@@ -530,7 +601,7 @@ param(
     $owner = $cancelSignal = $null
     $confirmed = $false
     if ($fromApp) {
-        if ((!$finish -and $env:SABLE_UPDATE_HASH -ne $release.Hash) -or !$env:SABLE_UPDATE_DATA) {
+        if ((!$finish -and ($env:SABLE_UPDATE_HASH -ne $release.Hash -or $env:SABLE_UPDATE_VERSION -cne $version.ToString())) -or !$env:SABLE_UPDATE_DATA) {
             throw 'Release changed. Check for updates again.'
         }
         $owner = [Diagnostics.Process]::GetProcessById([int]$env:SABLE_UPDATE_PID)
@@ -576,15 +647,27 @@ param(
     try {
         $files = @()
         if (!$finish) {
+            if (!$releasePublicKey) { throw 'No release key enrolled. This preview cannot install updates.' }
+            if (!$release.HasSignature) { throw 'Missing or invalid release signature asset.' }
+            $signaturePath = "$zipFile.sig"
+            Save-SableDownload ([pscustomobject]@{ Url = "$($release.Url).sig"; Size = 64L; Version = $version }) $signaturePath
+            Assert-SableUpdateActive
+            if ([IO.FileInfo]::new($signaturePath).Length -ne 64) { throw 'Invalid release signature size.' }
+            Assert-SableSignature $release ([IO.File]::ReadAllBytes($signaturePath))
             Save-SableDownload $release $zipFile
             Assert-SableUpdateActive
             Write-SableStatus 'Verifying package...'
-            if ((Get-Item -LiteralPath $zipFile).Length -ne $release.Size -or
-                (Get-FileHash -LiteralPath $zipFile -Algorithm SHA256).Hash -ne $release.Hash) {
-                throw 'The release download failed SHA-256 or size verification.'
-            }
-            Write-SableStatus 'Preparing files...'
-            $files = @(Expand-SableRelease $zipFile $stage $version)
+            # Hash and extract the same handle, denying writers and replacements until extraction ends.
+            $archive = [IO.File]::Open($zipFile, 'Open', 'Read', 'Read')
+            try {
+                if ($archive.Length -ne $release.Size -or
+                    (Get-FileHash -InputStream $archive -Algorithm SHA256).Hash -ne $release.Hash) {
+                    throw 'The release download failed SHA-256 or size verification.'
+                }
+                $archive.Position = 0
+                Write-SableStatus 'Preparing files...'
+                $files = @(Expand-SableRelease $archive $stage $version)
+            } finally { $archive.Dispose() }
         }
         Assert-SableUpdateActive
         $lease = Open-SableUpdateLock $parent.FullName
