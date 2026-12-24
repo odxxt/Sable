@@ -102,12 +102,12 @@ public partial class MainWindow
         var stack = Form("Quick PIN", "", "pin-setup", requirePassword, parent: ShowSecuritySettings);
         stack.Children.Add(Text("Reopen this running app with a PIN.", 12, true));
         var password = requirePassword ? Password(stack, "Current app password") : null;
-        var pin = Password(stack, "PIN · 4–12 digits"); pin.MaxLength = 12;
+        var pin = Password(stack, "PIN · 6–12 digits"); pin.MaxLength = 12;
         var confirm = Password(stack, "Confirm PIN"); confirm.MaxLength = 12;
         SettingsSave(stack, AsyncButton("Save PIN", async () =>
         {
             var chosen = pin.Password; var full = password?.Password;
-            try { PinConfiguration.RequirePin(chosen); }
+            try { PinConfiguration.RequireNewPin(chosen); }
             catch (ArgumentException ex) { RejectInput(pin, ex.Message); return; }
             if (chosen != confirm.Password) { RejectInput(confirm, "PINs do not match."); return; }
             await RunVault(() => Task.Run(() =>

@@ -1,5 +1,30 @@
 # Verification
 
+## 9.9.2 Windows distribution
+
+The final local installer rehearsal upgraded an isolated 9.9.1 copy to a 9.9.2 test package. **54 checks passed in Windows PowerShell 5.1 and 54 in PowerShell 7**. Disposable signers covered partial signature cleanup, manifest integrity, altered installer and source bytes, unauthenticated downgrades, rollback and preservation of synthetic vaults. Separate software verification succeeded with the enrolled release public key. The Windows workflow repeats the upgrade on clean runners and verifies the published distribution against the tagged installer.
+
+## Pre-release security review
+
+The original hardening patch below was rechecked before further edits. The final Windows x64 runs used SDK 10.0.405, synthetic credentials and separate disposable data directories.
+
+| Area | Result |
+| --- | --- |
+| Core | 461 checks passed. Includes combined password and recovery rotation, failed commits, shared attachments, legacy credentials and recovery file preservation. |
+| Windows | 49 checks passed, zero blocked. Includes update discovery, module loading, process mitigations and local credential handoffs. |
+| UI | 9 security, 40 v91, 62 starter, 19 navigation and 38 simulated network profile checks passed. The v91 rehearsal now uses current entry starters and connection controls. |
+| Installer | 45 checks passed on Windows PowerShell 5.1 and 45 on PowerShell 7 with ephemeral keys, local ZIPs, mocked downloads and intercepted app launches. Both verified the offline signature and version check, refusals, data preservation and rollback. |
+| Build | Locked restore and self-contained publish succeeded. Both bundled runtimes report 10.0.16. NuGet reported no known advisory for the desktop project or its transitive packages at review time. Packaging refused the empty production key. |
+
+An additional Windows junction check rejected saving a synthetic recovery file through a linked destination or into the target of a linked backup directory. The tests did not exercise live publishing, production keys, real UAC acceptance, physical adapter changes, arbitrary power loss or third-party review. [Release requirements](docs/RELEASE-TRUST.md)
+
+## Earlier key rotation and process hardening baseline
+
+- **436 core checks** and **46 Windows module checks** passed on .NET 10.0.16 with synthetic vaults. The 33 new core checks take the data key from an older vault copy and confirm it cannot open the index or attachments after the recovery key is replaced. They also cover splicing old gates into a new file, a refused commit, and stale PIN tickets.
+- A planted PowerShell module that shadows `ConvertFrom-Json` ran in an unprotected control script and did not run in the network script or the script loader. These checks run without elevation. Real UAC approval still needs a manual test.
+- UI rehearsals passed: 7 security, 19 navigation, 62 starter and 38 network profile checks. The older `--preview-v91` rehearsal stops at PreviewV91.cs line 50. It fails the same way on commit ab5d4dc.
+- `build.ps1 -Portable` completed with locked dependencies. NuGet reported no known advisories on 24 December 2026. There was no independent audit.
+
 ## 9.9.0 standalone delivery
 
 The build 1 refresh passed 40 Windows module checks including the same-version comparison. Installer rehearsals upgraded the original 9.9.0 ZIP using synthetic data on Windows PowerShell 5.1 and PowerShell 7. A separate test exercised the About updater's process handoff with a local package, simulated host exit and an isolated custom data folder. The replacement process acquired the lease on that same folder.

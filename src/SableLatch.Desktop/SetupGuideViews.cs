@@ -55,7 +55,7 @@ public partial class MainWindow
         stack.Children.Add(Text("Restore with your backup password and recovery key. Keep both somewhere safe.", 11, true));
         var enabled = Check(stack, "Enable automatic backups", s.BackupEnabled);
         var directory = FolderInput(stack, "Backup folder", s.BackupDirectory);
-        var password = vault.Document.Backup is null ? Password(stack, "Backup password · at least 12 characters") : null;
+        var password = vault.Document.Backup is null ? Password(stack, "Backup password · at least 15 characters") : null;
         var confirm = password is null ? null : Password(stack, "Confirm backup password");
         if (password is null) stack.Children.Add(Text("Your existing backup password will be used.", 11, true));
         SettingsSave(stack, AsyncButton("Save & continue", async () =>

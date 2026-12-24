@@ -72,6 +72,31 @@ public static class Crypto
     }
     public static void RequirePassword(string password)
     {
-        if (password.Length is < 12 or > 1024) throw new ArgumentException("Use a password or passphrase with 12–1,024 characters.");
+        if (password.Length > 1024 || password.EnumerateRunes().Count() < 15)
+            throw new ArgumentException("Use at least 15 characters and at most 1,024 UTF-16 units.");
+        if (IsPredictable(password)) throw new ArgumentException("This password is easy to guess. Try a longer passphrase with independently chosen random words.");
+    }
+
+    // Match whole choices locally. Never send candidates to a service or forbid words inside a phrase.
+    private static readonly HashSet<string> CommonPasswords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "password1234567", "password12345678", "password123456789", "password1234567890",
+        "passwordpassword", "passwordpassword1", "administrator123", "administrator1234",
+        "qwertyuiopasdfghjkl", "qwertyuiopasdfghjklzxcvbnm", "1234567890qwerty", "qwerty123456789",
+        "letmeinletmein1", "changemechangeme", "thisismypassword", "thisisapassword",
+        "correct horse battery staple", "correcthorsebatterystaple", "sablepassword123", "sablepassword1234"
+    };
+
+    private static bool IsPredictable(string password)
+    {
+        var text = password.Trim();
+        if (text.Length == 0 || CommonPasswords.Contains(text)) return true;
+        var value = text.AsSpan();
+        foreach (var run in new[] { "abcdefghijklmnopqrstuvwxyz", "zyxwvutsrqponmlkjihgfedcba", "qwertyuiopasdfghjklzxcvbnm" })
+            if (run.AsSpan().Contains(value, StringComparison.OrdinalIgnoreCase)) return true;
+        // A short repeated pattern, including a partial final repetition.
+        for (var period = 1; period <= Math.Min(10, value.Length - 5); period++)
+            if (value[period..].Equals(value[..^period], StringComparison.OrdinalIgnoreCase)) return true;
+        return value.Length < 2;
     }
 }

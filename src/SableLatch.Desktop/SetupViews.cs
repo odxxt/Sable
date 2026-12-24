@@ -33,7 +33,7 @@ public partial class MainWindow
     {
         PasswordBox? password = null; PasswordBox? confirm = null; CheckBox? startup = null;
         var stack = SetupPage(0, "Your vault. Your key.", "One strong password protects everything you keep.", () => { draft.Password = password!.Password; draft.Startup = startup!.IsChecked == true; if (draft.ImportFile is null) ShowWelcome(); else ShowImportFile(true, draft.ImportFile); });
-        password = Password(stack, "At least 12 characters"); password.Password = draft.Password; password.ToolTip = "Choose eight independently random words for a strong, memorable vault passphrase.";
+        password = Password(stack, "At least 15 characters"); password.Password = draft.Password; password.ToolTip = "Choose eight independently random words for a strong, memorable vault passphrase.";
         confirm = Password(stack, "Confirm password"); confirm.Password = draft.Password;
         startup = Check(stack, "Start quietly with Windows", draft.Startup); startup.ToolTip = "Sable waits in the tray. You can turn this off in Settings.";
         PageAction(Button("Next  →", () =>
@@ -51,14 +51,14 @@ public partial class MainWindow
     private void ShowSetupPin(SetupDraft draft)
     {
         var stack = SetupPage(2, "Back in a moment", "Use a quick PIN between full-password sign-ins.", () => ShowSetupRecovery(draft));
-        var pin = Password(stack, "PIN · 4–12 digits"); pin.MaxLength = 12; pin.Password = draft.Pin; pin.ToolTip = "Only unlocks this running app. Five wrong attempts require your full password.";
+        var pin = Password(stack, "PIN · 6–12 digits"); pin.MaxLength = 12; pin.Password = draft.Pin; pin.ToolTip = "Only unlocks this running app. Five wrong attempts require your full password.";
         var confirm = Password(stack, "Confirm PIN"); confirm.MaxLength = 12; confirm.Password = draft.Pin;
         async Task Finish(bool usePin)
         {
             var chosen = pin.Password;
             if (usePin)
             {
-                try { PinConfiguration.RequirePin(chosen); } catch (ArgumentException ex) { RejectInput(pin, ex.Message); return; }
+                try { PinConfiguration.RequireNewPin(chosen); } catch (ArgumentException ex) { RejectInput(pin, ex.Message); return; }
                 if (chosen != confirm.Password) { RejectInput(confirm, "PINs do not match."); return; }
             }
             draft.Pin = usePin ? chosen : "";
@@ -72,7 +72,7 @@ public partial class MainWindow
     {
         var stack = replacement ? Form("Your recovery key", "", "recovery-key", previous is not null, parent: previous)
             : SetupPage(1, "Keep a way back", "Your recovery key works if you forget your password.", previous, "recovery-key");
-        stack.Children.Add(Text(replacement ? "Older backups still need their original key." : "Save it somewhere safe, outside this vault.", 11, true));
+        stack.Children.Add(Text(replacement ? "Save this key now. Only older copies use the old key." : "Save it somewhere safe, outside this vault.", 11, true));
         var keyHost = new Grid { Height = 68 };
         var key = new TextBox { Text = "", Background = Brushes.Transparent, BorderThickness = new Thickness(0), IsReadOnly = true, Visibility = Visibility.Hidden, FontFamily = new FontFamily("Consolas"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Padding = new Thickness(8), VerticalContentAlignment = VerticalAlignment.Center };
         var mask = new TextBlock { Text = "••••   ••••   ••••   ••••", Opacity = .4, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
@@ -120,15 +120,18 @@ public partial class MainWindow
         CommandManager.AddPreviewExecutedHandler(key, async (_, e) => { if (e.Command == ApplicationCommands.Copy) { e.Handled = true; await CopyKey(); } });
         var saveKey = Button("Save key", () =>
         {
-            var dialog = new Microsoft.Win32.SaveFileDialog { Title = "Save recovery key", FileName = "Sable-recovery-key.txt", Filter = "Recovery key text file|*.txt", AddExtension = true, OverwritePrompt = true };
+            var dialog = new Microsoft.Win32.SaveFileDialog { Title = "Save a new recovery key file", FileName = $"Sable-recovery-key-{DateTime.Now:yyyyMMdd-HHmmss}.txt", Filter = "Recovery key text file|*.txt", AddExtension = true, OverwritePrompt = false };
             modalDepth++;
             try
             {
                 if (dialog.ShowDialog(this) != true) return;
-                File.WriteAllText(dialog.FileName, "Sable recovery key\r\nKeep this file private, outside your vault. Anyone with this key can recover the vault.\r\n\r\n" + recovery + "\r\n", new UTF8Encoding(false));
+                if (PortableData.IsInside(dialog.FileName, AppContext.BaseDirectory, App.DataDirectory, vault.Document?.Settings.BackupDirectory ?? ""))
+                { ShowError("Save the key outside the Sable and backup folders. Anyone who copies both can open your vault."); return; }
+                PortableData.SaveRecoveryKey(dialog.FileName, recovery, AppContext.BaseDirectory, App.DataDirectory, vault.Document?.Settings.BackupDirectory ?? "");
                 _ = Feedback("✓ Key saved");
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowError("Couldn't save the key. Choose another location."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { ShowError("Couldn’t save the key. Choose a new .txt file in a separate folder without links."); }
             finally { modalDepth--; }
         });
         saveKey.ToolTip = "Save a readable recovery-key file. Keep it private and separate from your vault.";
@@ -180,7 +183,7 @@ public partial class MainWindow
     private void ShowRestorePassword(string path, RecoveryPackage package, string recovery)
     {
         var stack = Form("New app password", "", "restore", parent: () => ShowRestoreCredentials(path));
-        var password = Password(stack, "At least 12 characters"); var confirm = Password(stack, "Confirm password");
+        var password = Password(stack, "At least 15 characters"); var confirm = Password(stack, "Confirm password");
         var startup = Check(stack, "Start quietly with Windows", true);
         PageAction(AsyncButton("Restore vault  →", async () =>
         {

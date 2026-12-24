@@ -28,6 +28,7 @@ public partial class MainWindow
     {
 #if DEBUG
         if (Environment.GetCommandLineArgs().Contains("--preview-polish")) { await PreviewPolish(); return; }
+        if (Environment.GetCommandLineArgs().Contains("--preview-security")) { await PreviewSecurity(); return; }
         if (Environment.GetCommandLineArgs().Contains("--preview-navigation")) { await PreviewNavigation(); return; }
         if (Environment.GetCommandLineArgs().Contains("--preview-network-typing")) { await PreviewNetworkTyping(); return; }
         if (Environment.GetCommandLineArgs().Contains("--preview-network-profile")) { await PreviewNetworkProfile(); return; }
@@ -283,13 +284,13 @@ public partial class MainWindow
             await Render("16-invalid-input");
             var pinFields = Descendants<PasswordBox>(Body).ToList();
             pinFields.Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Current app password").Password = "Preview-only-passphrase-2026";
-            pinFields.Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "PIN · 4–12 digits").Password = "6290";
-            pinFields.Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Confirm PIN").Password = "6290";
+            pinFields.Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "PIN · 6–12 digits").Password = "629017";
+            pinFields.Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Confirm PIN").Password = "629017";
             CheckView(PressEnter(), "Enter invokes Save PIN from the confirmation field");
             for (var attempt = 0; attempt < 100 && busy; attempt++) await Task.Delay(100);
             CheckView(screen == "list" && quickUnlock?.Available == true, "PIN settings save succeeds after full-password verification");
             ForceLock("Locked");
-            await Task.Run(() => vault.UnlockWithPin("6290", quickUnlock!)); OnUnlocked(false);
+            await Task.Run(() => vault.UnlockWithPin("629017", quickUnlock!)); OnUnlocked(false);
             CheckView(vault.IsUnlocked && screen == "list", "New PIN from the settings form unlocks successfully");
             ForceLock("Locked");
             for (var wrong = 1; wrong <= 5; wrong++)
@@ -311,7 +312,7 @@ public partial class MainWindow
                 {
                     CheckView(quickUnlock!.AttemptsRemaining == 5 - wrong && !vault.IsUnlocked, $"PIN failure {wrong} consumes exactly one attempt");
                     var text = Descendants<TextBlock>(Body).Select(t => t.Text).ToArray();
-                    CheckView(!text.Any(t => t.Contains("4–12")) && (wrong == 1 ? !text.Any(t => t.Contains("left")) : text.Any(t => t == $"{5 - wrong} {(wrong == 4 ? "attempt" : "attempts")} left")), $"PIN failure {wrong} shows only the requested remaining-attempt hint");
+                    CheckView(!text.Any(t => t.Contains("6–12")) && (wrong == 1 ? !text.Any(t => t.Contains("left")) : text.Any(t => t == $"{5 - wrong} {(wrong == 4 ? "attempt" : "attempts")} left")), $"PIN failure {wrong} shows only the requested remaining-attempt hint");
                     PressEnter();
                     CheckView(quickUnlock.AttemptsRemaining == 5 - wrong, "Cooldown blocks rapid retries without changing the attempt budget");
                     if (wrong == 2) await Render("18-three-attempts");

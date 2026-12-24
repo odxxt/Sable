@@ -4,15 +4,11 @@ Sable keeps secrets, logins, shortcuts and server connections close at hand in a
 
 [**Download Sable for Windows x64**](https://github.com/odxxt/Sable/releases/latest) · [Install and update](docs/INSTALL.md) · [User guide](docs/USER-GUIDE.md) · [Documentation](docs/README.md)
 
-## Install with PowerShell
+## Signed Windows packages from 9.9.2
 
-~~~powershell
-irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1 | iex
-~~~
+**First install or upgrading from 9.9.1 and earlier?** [Verify the download first](docs/INSTALL.md#first-install). Older updaters only check GitHub's checksum. Starting in 9.9.2, a trusted Sable installer verifies the publisher's signature before installing an update. Windows users need no TPM, private key, administrator rights or separate .NET installation. Windows may still show an unknown publisher because this is a package signature, separate from Authenticode.
 
-The script installs the latest standalone release, shows download progress, opens the installed folder and launches Sable. The default for v9.9.1 is **Documents\Sable v9.9.1**. [Custom locations](docs/INSTALL.md#earlier-portable-copies-and-custom-locations) · [Installer source](install.ps1)
-
-**Updating?** In **Settings → About Sable**, choose **Check for updates**, then **Update to v… and restart**. If you are upgrading from v9.9.0 or earlier, the current GitHub installer can update and rename the folder in one pass. Keep a tested backup. [Upgrade instructions](docs/INSTALL.md#update-an-existing-copy)
+**If a vault copy might have been exposed**, use a trusted build with the new rotation feature. Choose **Settings → Security & locking → Change app password → Also replace the recovery key**. Save the new key separately and change any exposed account credentials. Keep older keys for older backups.
 
 <p align="center">
   <img src="docs/images/grid.png" width="300" alt="Sable's two-column grid with folders and saved entries">
@@ -41,12 +37,12 @@ See the [changelog](CHANGELOG.md) for earlier releases.
 
 Sable is available as a portable app for **Windows 10 and 11, x64**. The ZIP includes the .NET Desktop Runtime. For manual installation, follow these steps.
 
-1. Download the **win-x64.zip** asset from the [latest release](https://github.com/odxxt/Sable/releases/latest).
+1. Download the **win-x64.zip** asset from the [latest release](https://github.com/odxxt/Sable/releases/latest) and [verify its origin](docs/INSTALL.md) before opening it.
 2. Extract the entire ZIP to a writable folder and open **Sable.exe**.
 3. Create or restore your vault. Keep your recovery key somewhere private outside the vault.
 4. Open Sable from the tray or press **Ctrl+Alt+Space**, then choose **+ → New entry**.
 
-For a manual upgrade, quit Sable first and copy your full data folder beside the new executable. Compare the ZIP’s SHA-256 with the checksum file on the release page if you want to verify your download. [Manual upgrade guide](docs/USER-GUIDE.md#updating-or-moving)
+For a manual upgrade, quit Sable first and copy your full data folder beside the new executable. Keep the original until you have tested the new copy. [Manual upgrade guide](docs/USER-GUIDE.md#updating-or-moving)
 
 ## Security
 
@@ -55,7 +51,7 @@ For a manual upgrade, quit Sable first and copy your full data folder beside the
 | [AES-256-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final) | Authenticated encryption for vaults, attachments and encrypted transfers |
 | [Argon2id](https://www.rfc-editor.org/rfc/rfc9106) | Password key derivation with a random salt |
 | [ML-KEM-1024](https://csrc.nist.gov/pubs/fips/203/final) | Establishes a fresh AES key per backup for new configurations since 9.8.1. Set a new backup password to upgrade legacy [RSA-OAEP](https://www.rfc-editor.org/rfc/rfc8017) configurations. |
-| [ECDSA P-256](https://csrc.nist.gov/pubs/fips/186-5/final) | Verifies official module and catalog signatures |
+| [ECDSA P-256](https://csrc.nist.gov/pubs/fips/186-5/final) | Verifies releases and checksum lists with a dedicated public key. Modules and catalogs use a separate key. |
 | [HMAC-SHA256](https://www.rfc-editor.org/rfc/rfc2104) | Protects session PIN unlock alongside a process-only secret |
 | [SHA-256](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) | Checksums and fingerprints |
 | [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) | Protects local access with the Windows user context |
@@ -66,7 +62,7 @@ Sable keeps individual entry values encrypted while you browse and asks for your
 
 ## Build and contribute
 
-With the latest stable .NET 10 SDK on Windows (10.0.404 or newer in the .NET 10 series), clone the repository and run:
+With the latest stable .NET 10 SDK on Windows (10.0.405 or newer in the .NET 10 series), clone the repository and run:
 
 ~~~powershell
 .\build.ps1 -Portable

@@ -2,11 +2,11 @@
 
 ## Standalone distribution and updates
 
-The [PowerShell installer](install.ps1) runs with the invoking user's rights. The one-liner trusts the contents of the GitHub main branch at execution time. The release API supplies the stable version, size and SHA-256 digest. A matching hash checks the downloaded bytes against that release. A compromised publishing account could replace both. Application signing is still pending.
+The [PowerShell installer](install.ps1) runs with the invoking user's rights. From 9.9.2 onward it authenticates the stable channel, filename, version, byte count and SHA-256 digest with a dedicated public key. Verification uses the Windows software provider and requires no TPM. A separate signed checksum list also covers the release source ZIP and installer. Release discovery still depends on GitHub. Version 9.9.1 uses GitHub checksums only. Establish trust independently for first installs and migrations. Windows Authenticode signing remains pending. See [release trust and operator checks](docs/RELEASE-TRUST.md).
 
 The updater stages files outside the application folder and accepts application binaries, fixed presets, notices and update commands. It replaces matching program files and attempts rollback on failure. It never reads vault contents or credentials. Keep a separate tested backup for storage failure or interrupted writes.
 
-The optional notification preference lives beside the program. Enabling it allows a daily request for public release metadata, including while the vault is locked. GitHub receives standard connection information such as the IP address and a generic Sable user agent. The check sends no vault contents, paths or device identifiers and never installs a release. [Details](docs/INSTALL.md)
+The notification preference lives beside the program. Automatic checks are enabled by default and start after full unlock. GitHub receives standard connection information such as the IP address and a generic Sable user agent. The check sends no vault contents, paths or device identifiers and never installs a release. [Details](docs/INSTALL.md)
 
 This document describes the implemented preview, not a certification or security guarantee.
 
@@ -53,9 +53,17 @@ Sable preserves existing payload, attachment, recovery, and Windows binding iden
 - Associated data includes the cryptographic context, vault identifier, and purpose. Each attachment has its own nonce/tag and associated data that includes its attachment ID.
 - The password wrapping key encrypts the data key. The entire password gate is then protected by **current-user DPAPI**, with app-specific entropy incorporating the Windows MachineGuid. Neither a password hash usable as a decryption bypass nor a plaintext data key is written to disk.
 - A separate random 256-bit recovery key encrypts the same data key. The displayed SL1 representation contains eight groups of hexadecimal key material and an eight-character SHA-256 checksum. The checksum detects transcription errors; it adds no secret entropy.
-- The recovery key is shown only at generation. A user who authenticates normally can replace the current recovery gate. Password and recovery-key changes rewrap the same data key. They cannot revoke that key if it was already exposed, including through an older vault copy and its recovery key. After a suspected data-key compromise, move to a fresh vault and rotate the affected account credentials.
+- The recovery key is shown only at generation. A user who authenticates normally can replace the current recovery gate. Replacing the recovery key generates a new data key and re-encrypts the index, every entry and every attachment. An older vault copy and its recovery key cannot open vault versions saved afterwards. Changing only the password rewraps the current data key. After a suspected exposure, change the password, replace the recovery key and rotate the affected account credentials. Older copies and backups stay readable with their original credentials.
 
 DPAPI and MachineGuid provide practical Windows-user/installation binding, **not TPM-backed non-exportable hardware binding**. Windows profile/OS clones, privileged recovery, or a compromised system are outside the copied-vault-file threat model. Someone possessing the recovery key and vault can deliberately recover it elsewhere.
+
+New app, backup and export passwords require at least 15 Unicode code points and at most 1,024 UTF-16 units. Sable checks a small offline list of whole passwords and common sequences or repeats. It does not query a breach service or estimate entropy. New PINs require 6–12 digits and exclude simple repeated or sequential patterns. Existing passwords and PINs still work. The [NIST verifier guidance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/) informed this policy. Offline file protection also depends on using a long, unique, randomly generated passphrase.
+
+## Process and PowerShell hardening
+
+- Sable asks Windows Error Reporting to leave heap contents out of its crash reports and disables legacy in-process extension points such as AppInit DLLs. Native imports resolve from System32 only. Malware running as the same user is still outside the boundary.
+- The network helper and elevated PowerShell actions restrict module discovery to Windows PowerShell's built-in modules. Elevated actions that rely on automatic discovery of third-party modules may need changes. Non-elevated actions regain the original search path after the loader reads its packet. User scripts, explicit imports and environment variables remain trust decisions.
+- Save key creates a new text file and refuses existing files, linked destination folders, the application, vault and configured backup directories. These checks help avoid accidental co-storage. They cannot prevent later file moves, sync, all filesystem aliases or malicious local interference.
 
 ## Backup encryption
 
@@ -80,7 +88,7 @@ In index version 2, labels, descriptions, folder names and presentation flags ar
 
 ### Process-only quick PIN
 
-The full password is required after every process start. PIN enrollment (4–12 ASCII digits) stores a random salt, configuration ID, and Argon2id verifier only inside the encrypted vault document. A successful full-password unlock creates an in-memory `QuickUnlockSession`. Its AES-GCM gate wraps the vault data key under HMAC-SHA256(random 256-bit process secret, PIN-derived verifier), with vault/configuration-specific associated data. The ticket retains a copy of the salt, encrypted gate, and process secret, never the raw PIN or verifier. It is never serialized to disk.
+The full password is required after every process start. PIN enrollment (6–12 ASCII digits, with 4–5 digits accepted for existing PINs) stores a random salt, configuration ID, and Argon2id verifier only inside the encrypted vault document. A successful full-password unlock creates an in-memory `QuickUnlockSession`. Its AES-GCM gate wraps the vault data key under HMAC-SHA256(random 256-bit process secret, PIN-derived verifier), with vault/configuration-specific associated data. The ticket retains a copy of the salt, encrypted gate, and process secret, never the raw PIN or verifier. It is never serialized to disk.
 
 On quick lock, the active data key is zeroed and the document/editors are released. A PIN attempt repeats Argon2id, derives the gate key with the process secret, decrypts the ticket, then authenticates the current vault document. The configuration ID and password salt must still match. An old ticket is rejected after PIN or full-password changes. Five failed PIN attempts destroy the ticket, and a synchronized gate serializes validation and ticket disposal. The UI holds a submission latch through verification and 650 ms of feedback, clears the input, and disables typing until it is ready again. Exit or sign-out retires it. Restarting cannot reset the PIN attempt budget because no ticket survives; a full password is required to mint another one.
 

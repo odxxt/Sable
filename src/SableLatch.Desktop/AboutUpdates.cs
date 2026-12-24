@@ -202,7 +202,11 @@ public partial class MainWindow
                     }
                 }
                 var error = await errors;
-                status.Text = error.Contains("already exists", StringComparison.OrdinalIgnoreCase)
+                status.Text = error.Contains("release key", StringComparison.OrdinalIgnoreCase)
+                    ? "This preview has no release key. Update installation is disabled."
+                    : error.Contains("release signature", StringComparison.OrdinalIgnoreCase)
+                    ? "Sable could not verify the publisher. The update was blocked."
+                    : error.Contains("already exists", StringComparison.OrdinalIgnoreCase)
                     ? "The versioned folder is occupied. Check for another Sable installation."
                     : "Could not prepare the update. Check the network and app folder, then try again.";
                 offered = null;
@@ -277,6 +281,7 @@ public partial class MainWindow
         start.Environment["SABLE_UPDATE_FOLDER"] = folder.FullName;
         start.Environment["SABLE_UPDATE_ACTION"] = renameOnly ? "finish-update" : "about-update";
         start.Environment["SABLE_UPDATE_HASH"] = release?.Hash ?? "";
+        start.Environment["SABLE_UPDATE_VERSION"] = release?.Build.ToString() ?? "";
         start.Environment["SABLE_UPDATE_PID"] = Environment.ProcessId.ToString();
         start.Environment["SABLE_UPDATE_DATA"] = App.DataDirectory;
         start.Environment["SABLE_UPDATE_CANCEL"] = cancelName;

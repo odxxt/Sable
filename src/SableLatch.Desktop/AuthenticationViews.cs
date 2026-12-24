@@ -56,7 +56,7 @@ public partial class MainWindow
     {
         var stack = Form("Recover your vault.", "Use your master recovery key to set a new password and bind this vault to this computer.", "recover");
         var key = Input(stack, "Master recovery key", "", true);
-        var password = Password(stack, "New password · at least 12 characters");
+        var password = Password(stack, "New password · at least 15 characters");
         var confirm = Password(stack, "Confirm new password");
         PageAction(AsyncButton("Recover vault", async () =>
         {

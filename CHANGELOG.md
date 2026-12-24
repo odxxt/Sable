@@ -1,5 +1,17 @@
 # Changelog
 
+## 9.9.2
+
+- Allow one-step app password and recovery-key replacement. Keep older keys for older backups. Save recovery keys to new text files only.
+- Require 15 characters for new passwords and 6–12 digits for new PINs. Keep existing unlock credentials usable.
+- Require a dedicated publisher signature for Windows updates. Sign the checksum list covering the Windows package, release source ZIP and standalone installer. Clients can verify without a TPM. See [first-install verification](docs/INSTALL.md#first-install).
+- Replacing the recovery key now re-encrypts the vault and attachments with a new data key. Previously an old vault copy and its recovery key could still open later versions. The file format is unchanged.
+- Stop administrator PowerShell actions and the network module from loading Windows command names out of the user's module folder.
+- Refuse predictable new passwords and PINs. Existing ones keep working. Security settings shows when a vault still uses the older password profile.
+- Refuse to save the readable recovery key inside the app, vault or backup folder.
+- Leave heap contents out of Windows crash reports, block legacy extension points, and load native libraries from System32 only.
+- Require .NET SDK 10.0.405, so portable copies bundle runtime 10.0.16 and its December 2026 security fixes. Lock every NuGet package to a reviewed version and hash.
+
 ## 9.9.1
 
 - Show download progress, transfer speed and installation stages in PowerShell and About Sable. Find **Check for updates** immediately above **Open app folder**.

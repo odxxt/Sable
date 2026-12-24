@@ -1,14 +1,14 @@
-# Sable user guide — 9.9.0 preview
+# Sable user guide — development preview
 
 Sable keeps secrets, logins, useful commands and server connections in a compact Windows tray app. Everything saved in the vault is encrypted, including shortcuts, descriptions and folder names. It needs no online account.
 
 ## First run
 
-Use the [PowerShell one-liner](INSTALL.md) to install and launch Sable automatically, or follow the manual ZIP steps below.
+Read the [installation and verification steps](INSTALL.md) before opening a downloaded ZIP or running an installer.
 
 Extract the **entire portable ZIP** to a writable folder and open `Sable.exe`. The runtime is included; keep all accompanying files together. The welcome page offers **Create your vault** and **Restore from backup**. Encrypted import is available in Settings after opening a vault.
 
-Setup guides you through a password of at least 12 characters, a recovery key and an optional 4–12 digit PIN. Back keeps your drafts, and Enter activates Next. The key starts hidden. Reveal it when ready; click it to copy with an in-place green confirmation, or press **Save key** to save a **readable, unencrypted file**. Keep it private and separate from the vault. Confirm that you saved it before continuing. The key is shown only when generated; Settings can replace it after password verification, not reveal it again.
+Setup guides you through a password of at least 15 characters, a recovery key and an optional 6–12 digit PIN. Back keeps your drafts, and Enter activates Next. The key starts hidden. Reveal it when ready; click it to copy with an in-place green confirmation, or press **Save key** to save a **readable, unencrypted file**. Keep it private and separate from the vault. Confirm that you saved it before continuing. The key is shown only when generated; Settings can replace it after password verification, not reveal it again.
 
 After setup, **Create my first secret** guides you through the actual + menu, starter chooser and editor. Saving creates a real entry; clicking it copies the saved value. Skip dismisses the guide. The pending guide can resume after locking or restarting. The welcome illustration loops only while visible; motion honors the Windows animation preference.
 
@@ -83,9 +83,15 @@ The mode button shows a **window with a minus sign** for Tray mode, an **upright
 
 The default session limit is 60 minutes. Changing modes never resets its clock. Leaving Always on top immediately applies an overdue timeout. Windows lock/unlock, sleep/resume, sign-out and explicit Lock apply regardless of mode. **Lock when reopened** can require authentication whenever the panel is reopened, except in Always on top mode.
 
-The full password is required at every process start. An optional 4–12 digit PIN unlocks timer/manual/session locks while that process remains running. Five incorrect PINs discard the quick session and require the full password; only the last three remaining attempts are shown. Verification/error feedback clears and disables input to prevent overlapping attempts. Change or disable the PIN in Security & locking after full-password verification.
+The full password is required at every process start. An optional 6–12 digit PIN unlocks timer/manual/session locks while that process remains running. Five incorrect PINs discard the quick session and require the full password; only the last three remaining attempts are shown. Verification/error feedback clears and disables input to prevent overlapping attempts. Change or disable the PIN in Security & locking after full-password verification.
 
 Close hides the panel. **Settings → Quit → Confirm quit** exits. Enter saves/continues; Shift+Enter adds a line. Escape cancels a menu confirmation, returns from an editor or hides the main panel. Focused buttons, open pickers and shortcut recording retain their native key behavior.
+
+### If a vault or recovery key may have been copied
+
+Use a trusted device and a build that supports combined rotation. Open **Settings → Security & locking → Change app password**, enter a unique password and select **Also replace the recovery key**. This re-encrypts the vault and attachments in one operation. Keep sufficient free space for a second encrypted copy of the attachments. Save the new key to a new text file in a separate protected location. If you lose it while you still know your password, generate another replacement.
+
+Older copies remain readable with their old credentials. Retain older keys separately for backups you still need, create and test a fresh backup, and change any exposed account passwords or tokens at their providers. A password-only change keeps the current data key. Older passwords and PINs still unlock existing vaults and sessions.
 
 ## Organize and delete
 
@@ -177,7 +183,7 @@ New encrypted exports and newly set vault or backup passwords use the 128 MiB Ar
 
 ## Updating or moving
 
-Open **Settings → About Sable → Check for updates**. If available, press the update button again to install and restart. For the original 9.9.0 build, [use the one-liner once](INSTALL.md#update-an-existing-copy) to get this button. You can also exit from the tray and run `.\Sable.cmd update` for future versions.
+Open **Settings → About Sable → Check for updates**. If available, press the update button again to install and restart. Before migrating from older builds, read about [establishing trust in the signed updater](INSTALL.md#first-install). You can also exit from the tray and run `.\Sable.cmd update` for future versions.
 
 Quit the old app, extract the new version separately and copy the **complete** data folder beside `Sable.exe`, including attachments. Fresh installs use `Sable-data`; existing `SableLatch-data` is detected and takes precedence if both names exist. Keep the original as a rollback copy. On the same Windows environment, open normally. On another environment, use the recovery key or restore a backup with both credentials.
 

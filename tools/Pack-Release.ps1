@@ -6,6 +6,14 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..").Path
+$pin = [regex]::Match([IO.File]::ReadAllText("$root\install.ps1"), '(?m)^    \$releasePublicKey = ''([A-Za-z0-9+/]{96})''\r?$')
+if (!$pin.Success) {
+    throw 'Enroll the dedicated P-256 release public key first. See docs/RELEASE-TRUST.md.'
+}
+$blob = [Convert]::FromBase64String($pin.Groups[1].Value)
+if ([BitConverter]::ToString($blob,0,8) -cne '45-43-53-31-20-00-00-00') { throw 'Expected a P-256 public key.' }
+$public = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob)
+$public.Dispose()
 if (!$Packages) { $Packages = Join-Path $env:USERPROFILE '.nuget\packages' }
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo("$publish\Sable.exe").FileVersion
@@ -50,7 +58,7 @@ $output = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.Ge
 $portable = "Sable-$tag-win-x64.zip"
 $source = "Sable-$tag-source.zip"
 $checksums = "SHA256SUMS-$tag.txt"
-foreach ($name in $portable,$source,$checksums) {
+foreach ($name in $portable,$source,$checksums,'install.ps1',"$portable.sig","$checksums.sig") {
     if (Test-Path -LiteralPath "$output\$name") { throw "Use an empty output directory. $name exists." }
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -62,9 +70,11 @@ try {
 } finally { $zip.Dispose() }
 git -C $root archive --format=zip "--output=$output\$source" $commit
 if ($LASTEXITCODE) { throw 'Source archive failed.' }
-$lines = foreach ($name in $portable,$source) {
+[IO.File]::Copy("$publish\install.ps1", "$output\install.ps1")
+$lines = foreach ($name in $portable,$source,'install.ps1') {
     $hash = (Get-FileHash -LiteralPath "$output\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $name"
 }
-[IO.File]::WriteAllLines("$output\$checksums", [string[]]$lines, [Text.Encoding]::ASCII)
+[IO.File]::WriteAllText("$output\$checksums", ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
 $lines
+Write-Warning "Unsigned output. Sign $portable with -Bundle and version $version before publication."

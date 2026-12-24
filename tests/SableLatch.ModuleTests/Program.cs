@@ -21,17 +21,26 @@ if (args.FirstOrDefault() == "client")
     return;
 }
 if (args.FirstOrDefault() == "idle") { await Task.Delay(8000); return; }
+if (args.FirstOrDefault() == "hardened")
+{
+    ProcessHardening.Apply();
+    using var self = Process.GetCurrentProcess();
+    using var launched = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 3 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true })!;
+    File.WriteAllText(args[1], $"{ProcessHardening.BlocksExtensionPoints(self.Handle)} {ProcessHardening.BlocksExtensionPoints(launched.Handle)} {ProcessHardening.CrashReportsOmitHeap()}");
+    launched.Kill(); return;
+}
 var root = Path.GetFullPath(args.FirstOrDefault() ?? Path.Combine(Path.GetTempPath(), "sable-module-tests-" + Guid.NewGuid().ToString("N")));
 Directory.CreateDirectory(root);
 try
 {
 var checks = new List<string>();
 void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL: " + name); checks.Add("PASS: " + name); Console.WriteLine(checks[^1]); }
-byte[] ReleaseFixture(string version, bool preview = false, string platform = "win-x64", string? label = null) =>
+byte[] ReleaseFixture(string version, bool preview = false, string platform = "win-x64", string? label = null, int signatures = 1, int signatureSize = 64) =>
     System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
         draft = false, prerelease = preview, tag_name = "v" + version,
-        assets = new[] { new { name = $"Sable-v{version}-{platform}.zip", label, size = 1024, digest = "sha256:" + new string('a', 64) } }
+        assets = new object[] { new { name = $"Sable-v{version}-{platform}.zip", label, size = 1024, digest = "sha256:" + new string('a', 64) } }
+            .Concat(Enumerable.Repeat<object>(new { name = $"Sable-v{version}-{platform}.zip.sig", size = signatureSize }, signatures))
     });
 var installedVersion = UpdateNotifications.Installed;
 bool Rejected(byte[] data)
@@ -40,7 +49,12 @@ bool Rejected(byte[] data)
     catch (InvalidDataException) { return true; }
 }
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.10.0")).Build > installedVersion, "A newer stable Windows release qualifies for a notification");
-Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.1")).Build == installedVersion &&
+Check(Rejected(ReleaseFixture("9.10.0", signatures: 0)) && Rejected(ReleaseFixture("9.10.0", signatures: 2)) &&
+    Rejected(ReleaseFixture("9.10.0", signatureSize: 65)), "A newer package needs exactly one matching signature asset");
+Check(Rejected(ReleaseFixture("9.10.0", label: "Sable build 01")) && Rejected(ReleaseFixture("9.10.0", label: "Sable build 65536")) &&
+    Rejected(ReleaseFixture("9.10.0", label: "other")), "Reject ambiguous and out-of-range Windows build labels");
+Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", signatures: 0)).Build < installedVersion, "Historical unsigned releases do not prompt");
+Check(UpdateNotifications.ReadRelease(ReleaseFixture(installedVersion.ToString(3), label: $"Sable build {installedVersion.Revision}")).Build == installedVersion &&
     UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", label: "Sable build 1")).Build < installedVersion, "Current and older releases stay quiet");
 var checkTime = DateTime.UnixEpoch.Ticks;
 Check(UpdateNotifications.CheckDue(0, checkTime) && !UpdateNotifications.CheckDue(checkTime, checkTime) &&
@@ -88,6 +102,7 @@ using (var deadline = new CancellationTokenSource(100))
     try { await pipe.Deliver(expected, canary.ToArray(), deadline.Token); } catch (OperationCanceledException) { cancelled = true; }
     await Stop(expected); Check(cancelled, "Lock/timeout cancellation interrupts pending pipe connection");
 }
+await HardeningChecks.Run(Check, root, Start);
 var fixtures = Path.Combine(AppContext.BaseDirectory, "modules");
 var package = ModulePackages.Read(File.ReadAllBytes(Path.Combine(fixtures, "sablelatch.putty.zip")), ModuleTrust.Verify);
 await RdpChecks.Run(Check, message => { checks.Add("BLOCKED: " + message); Console.WriteLine(checks[^1]); });

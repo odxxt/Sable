@@ -1,6 +1,6 @@
 # Third-party components
 
-Release 9.8.0 shipped Microsoft .NET and Windows Desktop Runtime 10.0.11. The development security preview uses 10.0.15. The runtime's license and third-party notices govern its constituent components.
+Release 9.8.0 shipped Microsoft .NET and Windows Desktop Runtime 10.0.11. Release 9.9.1 uses 10.0.15. The development build uses 10.0.16. The runtime's license and third-party notices govern its constituent components.
 
 BouncyCastle.Cryptography 2.7.0 implements ML-KEM-1024 in the development build. Its license accompanies the portable binary and is available in the [included license file](docs/BOUNCYCASTLE-LICENSE.md). [Bouncy Castle for C#](https://www.bouncycastle.org/download/bouncy-castle-c/)
 
