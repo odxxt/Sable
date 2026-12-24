@@ -4,15 +4,11 @@ Sable keeps secrets, logins, shortcuts and server connections close at hand in a
 
 [**Download Sable for Windows x64**](https://github.com/odxxt/Sable/releases/latest) · [Install and update](docs/INSTALL.md) · [User guide](docs/USER-GUIDE.md) · [Documentation](docs/README.md)
 
-## Install with PowerShell
+## Security review build
 
-~~~powershell
-irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1 | iex
-~~~
+The installed 9.9.1 updater trusts GitHub for both the ZIP and its checksum. This development branch requires an independent release signature. Until the owner enrolls the release public key, this branch blocks update installation and release packaging. See [release trust](docs/RELEASE-TRUST.md) before installing or upgrading.
 
-The script installs the latest standalone release, shows download progress, opens the installed folder and launches Sable. The default for v9.9.1 is **Documents\Sable v9.9.1**. [Custom locations](docs/INSTALL.md#earlier-portable-copies-and-custom-locations) · [Installer source](install.ps1)
-
-**Updating?** In **Settings → About Sable**, choose **Check for updates**, then **Update to v… and restart**. If you are upgrading from v9.9.0 or earlier, the current GitHub installer can update and rename the folder in one pass. Keep a tested backup. [Upgrade instructions](docs/INSTALL.md#update-an-existing-copy)
+**If a vault copy might have been exposed**, use a trusted build with the new rotation feature. Choose **Settings → Security & locking → Change app password → Also replace the recovery key**. Save the new key separately and change any exposed account credentials. Keep older keys for older backups.
 
 <p align="center">
   <img src="docs/images/grid.png" width="300" alt="Sable's two-column grid with folders and saved entries">
@@ -41,12 +37,12 @@ See the [changelog](CHANGELOG.md) for earlier releases.
 
 Sable is available as a portable app for **Windows 10 and 11, x64**. The ZIP includes the .NET Desktop Runtime. For manual installation, follow these steps.
 
-1. Download the **win-x64.zip** asset from the [latest release](https://github.com/odxxt/Sable/releases/latest).
+1. Download the **win-x64.zip** asset from the [latest release](https://github.com/odxxt/Sable/releases/latest) and [verify its origin](docs/INSTALL.md) before opening it.
 2. Extract the entire ZIP to a writable folder and open **Sable.exe**.
 3. Create or restore your vault. Keep your recovery key somewhere private outside the vault.
 4. Open Sable from the tray or press **Ctrl+Alt+Space**, then choose **+ → New entry**.
 
-For a manual upgrade, quit Sable first and copy your full data folder beside the new executable. Compare the ZIP’s SHA-256 with the checksum file on the release page if you want to verify your download. [Manual upgrade guide](docs/USER-GUIDE.md#updating-or-moving)
+For a manual upgrade, quit Sable first and copy your full data folder beside the new executable. Keep the original until you have tested the new copy. [Manual upgrade guide](docs/USER-GUIDE.md#updating-or-moving)
 
 ## Security
 

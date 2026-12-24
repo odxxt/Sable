@@ -2,13 +2,18 @@
 
 ## First install
 
-Open PowerShell as your regular Windows user.
+**This review branch has no production release key.** Its installer blocks downloads until the publisher enrolls one. The existing 9.9.1 updater checks GitHub's checksum only. Installing updates from that build does not authenticate the first signed release.
+
+For a signed release, obtain a trusted copy of the matching installer through a separately authenticated channel, such as your organization's managed software distribution. Do not execute a script straight from a web response. Keep the ZIP and its adjacent `.zip.sig` together and verify them with the trusted script before extracting. The [release verification guide](RELEASE-TRUST.md) explains the exact file version and signatures.
+
+After establishing that trust, open PowerShell as your regular Windows user in the folder containing the verified helper.
 
 ```powershell
-irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1 | iex
+$installer = (Resolve-Path -LiteralPath .\install.ps1).Path
+& $installer
 ```
 
-The script shows download and verification progress. It installs the current release in your Windows Documents folder, opens the new app folder in Explorer and starts Sable. For v9.9.1 the default folder is **Sable v9.9.1** inside Documents. Keep the portable runtime files together. [Official installer source](https://github.com/odxxt/Sable/blob/main/install.ps1)
+The script shows download and verification progress. On a new installation it uses a versioned folder under Documents, opens the folder in Explorer and starts Sable. Keep the portable runtime files together.
 
 Sable's default data folder sits beside the executable. If Windows redirects Documents to OneDrive or another managed location, use a local destination if you want to keep vault files off that sync service.
 
@@ -27,7 +32,7 @@ If a vault backup rule points to an absolute path inside the old app folder, upd
 
 ### Updating from v9.9.0 or earlier
 
-Use the current GitHub script to get download progress and the folder rename on the first upgrade. Open your existing app folder from About Sable to find its path. Exit from the tray, then start PowerShell in the parent folder and select the exact app folder with the command below.
+Obtain an independently verified release helper for the first upgrade. Open your existing app folder from About Sable to find its path. Exit from the tray, then start PowerShell in the parent folder and select the exact app folder with the command below.
 
 The old v9.9.0 updater can install v9.9.1 in the existing folder. When this happens, open **Settings → About Sable → Rename folder to Sable v9.9.1** after unlocking to finish the folder move. This step reuses the installed app files.
 
@@ -35,19 +40,19 @@ The old v9.9.0 updater can install v9.9.1 in the existing folder. When this happ
 
 Exit Sable from its tray icon and keep a tested backup. If a terminal or other application is holding the app folder open, close it or work from the parent directory.
 
-The one-liner finds existing versioned and legacy copies in the usual Documents and Local AppData folders, as well as the current folder, running copies, a remembered location and the Sable startup entry. It skips equal or newer builds and asks you to choose a folder if it finds several copies. A closed portable copy in a custom location can require an explicit path.
+The trusted installer finds existing versioned and legacy copies in the usual Documents and Local AppData folders, as well as the current folder, running copies, a remembered location and the Sable startup entry. It skips equal or newer builds and asks you to choose a folder if it finds several copies. A closed portable copy in a custom location can require an explicit path.
 
 Use the following from the parent folder and substitute the name of your existing app folder for `.\Sable`.
 
 ```powershell
-$installer = [scriptblock]::Create((irm https://raw.githubusercontent.com/odxxt/Sable/main/install.ps1))
+$installer = (Resolve-Path -LiteralPath .\install.ps1).Path
 & $installer -InstallDir '.\Sable' -SableAction update
 ```
 
-For v9.9.1 and later you can also run the bundled updater from the parent directory, using the existing folder name.
+Once you have a verified build with a release key, you can use the bundled updater from its parent directory. Substitute your installed folder name. The 9.9.1 helper predates signature enforcement.
 
 ```powershell
-& '.\Sable v9.9.1\Sable.cmd' update
+& '.\Sable v9.9.2\Sable.cmd' update
 ```
 
 ### Earlier portable copies and custom locations
@@ -84,7 +89,7 @@ The preference travels with the app as `update-notifications.disabled` when dail
 
 ## Verification and recovery
 
-The installer reads the version, package size and SHA-256 digest from GitHub's stable release metadata. It verifies the download, package paths, required files and executable version before replacing application files. The script and release metadata share GitHub as their trust source. The build is unsigned, so Windows may ask you to verify the publisher.
+A provisioned installer checks a dedicated release signature over the package identity, version, size and digest. It then checks the ZIP bytes, paths, required files and executable version before replacing any application files. If verification fails, stop and obtain a verified release from the publisher. A ZIP signature does not provide Windows Authenticode publisher identity.
 
 If a versioned target folder already exists, check which copy has your vault. The installer stops before replacing an occupied target. If Windows prevents the rename, close any processes using the folder and retry from its parent directory. If a migration is interrupted, retry the installer against the same installation parent so it can recover. If recovery itself reports a staging folder, keep that folder and both installation paths until the vault and shortcuts have been checked.
 

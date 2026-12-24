@@ -13,7 +13,7 @@ UPDATING YOUR EXISTING COPY
 3. Copy your entire existing SableLatch-data folder beside the NEW SableLatch.exe.
    Include the attachments folder and all other data files. Keep the original as a backup.
 4. Run the new SableLatch.exe on the same Windows account/computer.
-5. Unlock using your existing full password, then choose a 4–12 digit PIN.
+5. Unlock using your existing full password, then choose an optional 6–12 digit PIN.
 
 If you already use a custom vault location, use:
 SableLatch.exe --data-dir "C:\path\to\your\vault-folder"
