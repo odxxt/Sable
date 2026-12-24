@@ -4,6 +4,8 @@ Connection placement is automatic: installed, enabled packages with `handler: "p
 
 Modules add entry types and actions while keeping Sable small. Open **Settings → Plugins & modules → GitHub catalog** to download verified official packages, or use **Install from ZIP…** for a package you already have. Installed modules show a check and version and open their settings. Sable checks the catalog when you open it.
 
+The Downloads-capable host also offers **Sable Downloads** as an optional utility in Plugins & modules. It opens from **New entry → Extras** and keeps its queue outside saved entries. The signed app includes the `sable.downloads` descriptor. External ZIPs cannot replace the built-in handler. [Sable Downloads guide](../docs/DOWNLOADS.md)
+
 ## Start with a sample
 
 1. Copy `samples/quick-note` to your own folder.

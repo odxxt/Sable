@@ -65,6 +65,13 @@ Check(Rejected(ReleaseFixture("10.0.0", true)) && Rejected(ReleaseFixture("10.0.
     Rejected(ReleaseFixture("10.0.0-beta")), "Preview, incomplete and invalid releases are rejected");
 Check(UpdateNotifications.ReadRelease(ReleaseFixture("9.9.0", label: "Sable build 1")).Build == new Version(9, 9, 0, 1),
     "Same-version refresh uses the Windows build revision");
+var included = Codec.Decode<ModuleManifest>(ModuleTrust.Resource("downloads.json"));
+included.Validate();
+Check(included.Id == "sable.downloads" && included.Handler == "downloads" && included.Name == "Sable Downloads" &&
+    included.ContentType == "module.sable.downloads" && included.EffectiveCategory == "extras",
+    "Sable Downloads is embedded in the desktop host and available independently of the remote catalog");
+await DownloadQueueChecks.RunAsync(root, Check);
+await DownloadVideoChecks.RunAsync(root, Check);
 Process Start(params string[] arguments)
 {
     var executable = Environment.ProcessPath!;

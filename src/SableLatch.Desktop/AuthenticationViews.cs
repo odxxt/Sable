@@ -39,6 +39,7 @@ public partial class MainWindow
         if (tray is not null) tray.Text = "Sable";
         var s = vault.Document!.Settings;
         ApplyTheme(s.Theme);
+        SyncDownloadsSession();
         if (fullPassword)
         {
             RefreshQuickUnlock();
@@ -49,7 +50,10 @@ public partial class MainWindow
                 try { File.WriteAllBytes(Path.Combine(App.DataDirectory, "host.json"), Codec.Encode(s.Shortcut)); } catch { SetStatus("Shortcut could not be saved for startup"); }
             }
         }
-        if (fullPassword && vault.Document!.QuickUnlock is null && !s.PinPromptDismissed) ShowPinSetup(false);
+        var openDownloads = openDownloadsOnUnlock && DownloadsEnabled;
+        openDownloadsOnUnlock = false;
+        if (openDownloads) ShowDownloads();
+        else if (fullPassword && vault.Document!.QuickUnlock is null && !s.PinPromptDismissed) ShowPinSetup(false);
         else if (s.FirstEntryTourPending) ShowSetupReady(); else ShowList();
     }
     private void ShowRecover()

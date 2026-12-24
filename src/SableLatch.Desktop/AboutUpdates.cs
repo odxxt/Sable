@@ -193,6 +193,12 @@ public partial class MainWindow
                     else if (line == "SABLE_READY")
                     {
                         if (cancel.IsCancellationRequested || !button.IsLoaded || !IsVisible || busy || !vault.IsUnlocked) return;
+                        if (!await PrepareDownloadsForExitAsync()) return;
+                        if (cancel.IsCancellationRequested || !button.IsLoaded || !IsVisible || busy || !vault.IsUnlocked)
+                        {
+                            if (vault.IsUnlocked) SyncDownloadsSession();
+                            return;
+                        }
                         status.Text = "Restarting Sable…";
                         input.WriteLine("INSTALL");
                         input.Flush();

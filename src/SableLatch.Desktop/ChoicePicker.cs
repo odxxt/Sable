@@ -30,7 +30,7 @@ public partial class MainWindow
         var results = new StackPanel(); var scroll = new ScrollViewer { Content = results, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         Grid.SetRow(scroll, 2); panel.Children.Add(scroll);
         var footer = new DockPanel { Margin = new Thickness(0, 6, 0, 0) }; Grid.SetRow(footer, 3); panel.Children.Add(footer);
-        var border = new Border { Background = new SolidColorBrush(Color.FromRgb(33, 33, 39)), CornerRadius = new CornerRadius(14), Child = panel };
+        var border = new Border { Background = (Brush)FindResource("PickerSurface"), CornerRadius = new CornerRadius(14), Child = panel };
         host.Children.Add(border); Body.Content = host; modalDepth++;
         var icons = new Dictionary<string, ImageSource?>();
         void Close()

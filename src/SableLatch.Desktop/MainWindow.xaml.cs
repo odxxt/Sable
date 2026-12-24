@@ -114,6 +114,8 @@ public partial class MainWindow : Window
             typeTray = new Forms.ToolStripMenuItem("Type clipboard", null, (_, _) => Dispatcher.Invoke(() => { if (TrayTypePackage is { } package) StartTypeClipboard(package); }));
             menu.Items.Add(typeTray); menu.Opening += (_, _) => { typeTray.Visible = TrayTypePackage is not null; };
             typeTray.Visible = TrayTypePackage is not null;
+            var downloadsTray = menu.Items.Add("Sable Downloads", null, (_, _) => Dispatcher.Invoke(OpenDownloadsFromTray));
+            menu.Opening += (_, _) => downloadsTray.Visible = downloadsTrayAvailable;
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(ExitApp));
             tray.ContextMenuStrip = menu;
@@ -207,6 +209,9 @@ public partial class MainWindow : Window
     private void ForceLock(string reason)
     {
         typing?.Cancel();
+        openDownloadsOnUnlock = false;
+        downloadDraft = null;
+        downloadQueue?.Lock();
         if (session.IsUnlocked) Audit(AuditEvent.Locked);
         epoch++; session.Lock(); ResetLoginCopy(); armedDelete = null;
         heartbeat.Stop();
@@ -308,6 +313,7 @@ public partial class MainWindow : Window
         ApplyTaskbarVisibility();
         closeChoicePicker?.Invoke();
         ResetSettingsDraft();
+        if (mode is "list" or "unlock" or "pin-unlock") returnToDownloads = false;
         if (mode != "editor") { editorDrafts.Clear(); editorSharedLabel = ""; editorTestedAction = null; }
         EraseEditors(); recordingShortcut = false; ErrorToast.Visibility = Visibility.Collapsed; Body.Content = element; screen = mode; formError = null;
         CloseContextMenu();
@@ -351,14 +357,25 @@ public partial class MainWindow : Window
         Native.SetAltTabVisibility(handle, visible);
         if (handle != IntPtr.Zero) CaptureProtection.Protect(handle);
     }
-    private void ExitApp()
+    private async void ExitApp()
     {
         if (busy) { SetStatus("Wait for the current operation before exiting"); return; }
+        if (exitingForDownloads) return;
+        exitingForDownloads = true;
+        try { if (!await PrepareDownloadsForExitAsync()) return; }
+        finally { exitingForDownloads = false; }
+        if (busy)
+        {
+            if (vault.IsUnlocked) SyncDownloadsSession();
+            SetStatus("Wait for the current operation before exiting");
+            return;
+        }
         quitting = true; ForceLock("Locked"); Close(); Application.Current.Shutdown();
     }
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (!quitting) { e.Cancel = true; Hide(); return; }
+        downloadQueue?.Dispose();
         typing?.Cancel();
         Audit(AuditEvent.Exited); heartbeat.Stop(); quickUnlock?.Dispose(); clipboard.Dispose(); vault.Dispose(); tray?.Dispose();
         RemoveClipboardFormatListener(handle); Native.UnregisterHotKey(handle, 71); Native.WTSUnRegisterSessionNotification(handle);

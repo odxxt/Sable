@@ -14,8 +14,16 @@ public partial class MainWindow
     private bool moduleConnecting;
     private void ReloadModules()
     {
+        ReloadModuleProviders();
+        SyncTypeAvailability();
+    }
+    private void ReloadModuleProviders()
+    {
         foreach (var provider in content.All.OfType<DeclarativeProvider>().ToArray()) { content.Remove(provider.Descriptor.Id); extensions.Editors.Remove(provider.Descriptor.Id); }
-        installedModules = modules.Load(out rejectedModules);
+        var loaded = modules.Load(out rejectedModules);
+        installedModules = loaded.Where(p => p.Manifest.Handler != "downloads").ToArray();
+        if (DownloadsInstalled)
+            installedModules = [.. installedModules, BundledDownloads.Value];
         foreach (var package in installedModules)
         {
             var provider = new DeclarativeProvider(package); content.Register(provider);
@@ -23,12 +31,12 @@ public partial class MainWindow
             {
                 "putty" => BuildPuttyFields(provider, item, save),
                 "rdp" => BuildRdpFields(provider, item, save),
+                "downloads" => BuildDownloadsFields(provider, item, save),
                 "type" => BuildTypeFields(provider, item, save),
                 "network-profile" => BuildNetworkProfileFields(provider, item, save),
                 _ => BuildFields(provider, item, save)
             }));
         }
-        SyncTypeAvailability();
     }
     private bool ModuleAvailable(VaultItem item) => content.Find(item.ContentType) is not DeclarativeProvider provider || item.ModuleSchema == provider.Package.Manifest.SchemaFingerprint();
     private void ShowMoreTypes() => ShowEntryStarters();
@@ -49,10 +57,17 @@ public partial class MainWindow
             row.Content = body; row.HorizontalContentAlignment = HorizontalAlignment.Stretch; row.Padding = new Thickness(10, 12, 10, 12); row.Margin = new Thickness(0, 3, 0, 3); row.Background = (Brush)FindResource("ControlSurface");
             System.Windows.Automation.AutomationProperties.SetName(row, package.Manifest.Name + " installed"); stack.Children.Add(row);
         }
-        if (installedModules.Count > 0)
+        var entryModules = installedModules.ToArray();
+        if (entryModules.Length > 0)
         {
             stack.Children.Add(Text("Installed", 11, true));
-            foreach (var module in installedModules) ModuleRow(module);
+            foreach (var module in entryModules) ModuleRow(module);
+        }
+
+        if (!App.PreviewMode && !DownloadsInstalled)
+        {
+            stack.Children.Add(Text("Included with Sable", 11, true));
+            stack.Children.Add(Button("Sable Downloads", () => ReviewModule(BundledDownloads.Value)));
         }
         var sources = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 10, 0, 8) };
         sources.Children.Add(Button("GitHub catalog", ShowModuleCatalog)); sources.Children.Add(Button("Install from ZIP…", PickModule)); stack.Children.Add(sources);
@@ -60,7 +75,7 @@ public partial class MainWindow
         var choices = content.All.Where(p => p is not DeclarativeProvider).ToDictionary(p => p.Descriptor.Id, p => Check(defaults, TemplateName(p), !vault.Document!.Settings.DisabledModules.Contains(p.Descriptor.Id)));
         defaults.Children.Add(Button("Save entry types", () =>
         {
-            if (choices.Values.All(c => c.IsChecked != true) && installedModules.All(p => vault.Document!.Settings.DisabledModules.Contains(p.Manifest.ContentType))) { ShowError("Keep at least one entry type enabled."); return; }
+            if (choices.Values.All(c => c.IsChecked != true) && entryModules.All(p => vault.Document!.Settings.DisabledModules.Contains(p.Manifest.ContentType))) { ShowError("Keep at least one entry type enabled."); return; }
             if (Change(d => { foreach (var pair in choices) { d.Settings.DisabledModules.Remove(pair.Key); if (pair.Value.IsChecked != true) d.Settings.DisabledModules.Add(pair.Key); } })) ShowModules();
         }));
         stack.Children.Add(GroupedOptions("Default entry types", defaults));
@@ -128,6 +143,7 @@ public partial class MainWindow
             PageAction(Button("Module settings", () => ShowModuleSettings(current))); pageSubmit = null;
             return;
         }
+        if (package.Manifest.Handler == "downloads") { ReviewDownloadsEnable(package); return; }
         var stack = Form(current is null ? "Install module" : "Update module", "", "settings", parent: ShowModules);
         stack.Children.Add(Text(package.Manifest.Name, 17));
         stack.Children.Add(Text(package.Manifest.Author + " · " + package.Manifest.Version, 11, true));
@@ -159,6 +175,11 @@ public partial class MainWindow
     {
         if (!vault.IsUnlocked) return;
         var stack = Form("GitHub catalog", "", "settings", parent: ShowModules);
+        // Show the included module before contacting the remote catalog.
+        var downloads = installedModules.FirstOrDefault(p => p.Manifest.Handler == "downloads") ?? BundledDownloads.Value;
+        var localRow = Button(downloads.Manifest.Name + (DownloadsInstalled ? "  ✓" : "  ↓"), () => ReviewModule(downloads));
+        var localInfo = Text(DownloadsInstalled ? "Already installed · " + downloads.Manifest.Version : downloads.Manifest.Description, 11, true);
+        if (!App.PreviewMode) { stack.Children.Add(localRow); stack.Children.Add(localInfo); }
         var status = Text("Loading official modules…", 12, true);
         stack.Children.Add(status);
         var page = Body.Content;
@@ -175,6 +196,7 @@ public partial class MainWindow
                 p => Convert.ToHexString(SHA256.HashData(p.Archive)), StringComparer.OrdinalIgnoreCase);
             foreach (var entry in catalog)
             {
+                if (string.Equals(entry.Name.Trim(), downloads.Manifest.Name, StringComparison.OrdinalIgnoreCase)) continue;
                 var installed = installedByHash[entry.Sha256].FirstOrDefault();
                 if (installed is not null)
                 {
@@ -224,6 +246,7 @@ public partial class MainWindow
     private void ShowModuleSettings(ModulePackage package)
     {
         if (!vault.IsUnlocked) return;
+        if (package.Manifest.Handler == "downloads") { ShowDownloadsModuleSettings(package); return; }
         if (package.Manifest.Handler == "type") { ShowTypeModuleSettings(package); return; }
         var stack = Form(package.Manifest.Name, "", "settings", parent: ShowModules);
         stack.Children.Add(Text(package.Manifest.Version + (package.Official ? " · Verified Sable module" : " · Community module"), 11, true));
@@ -270,6 +293,7 @@ public partial class MainWindow
     private void ShowModuleDetails(VaultItem item)
     {
         if (!vault.IsUnlocked || content.Find(item.ContentType) is not DeclarativeProvider provider || !ModuleAvailable(item) || vault.Document!.Settings.DisabledModules.Contains(item.ContentType)) return;
+        if (provider.Package.Manifest.Handler == "downloads") { StartDownloadEntry(item); return; }
         var stack = Form(item.Label, "", "module-details");
         stack.Children.Add(Text(provider.Descriptor.Name, 11, true));
         if (provider.Package.Manifest.Handler == "rdp")
